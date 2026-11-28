@@ -32,6 +32,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var translation: TextView
     private lateinit var startUk: Button
     private lateinit var startHu: Button
+    private lateinit var typedText: EditText
     private var currentSource = TranslateLanguage.UKRAINIAN
     private var currentTarget = TranslateLanguage.HUNGARIAN
     private var selectedForeign = TranslateLanguage.HUNGARIAN
@@ -147,6 +148,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         updateDirectionButtons()
         column.addView(startUk, matchWrap())
         column.addView(startHu, matchWrap())
+
+        column.addView(section("Або введи текст вручну"))
+        typedText = EditText(this).apply {
+            hint = "Напиши фразу для перекладу…"
+            textSize = 18f
+            minLines = 2
+            maxLines = 5
+            gravity = Gravity.TOP
+            setPadding(16, 14, 16, 14)
+            setBackgroundColor(0xFFF0F4F1.toInt())
+        }
+        column.addView(typedText, matchWrap())
+        val typedUkToForeign = Button(this).apply {
+            text = "Перекласти українською → іноземною"
+            setOnClickListener {
+                val value = typedText.text.toString().trim()
+                if (value.isNotEmpty()) {
+                    currentSource = TranslateLanguage.UKRAINIAN
+                    currentTarget = selectedForeign
+                    transcript.text = value
+                    translate(value)
+                } else status.text = "Спочатку введи текст."
+            }
+        }
+        column.addView(typedUkToForeign, matchWrap())
+        val typedForeignToUk = Button(this).apply {
+            text = "Перекласти іноземною → українською"
+            setOnClickListener {
+                val value = typedText.text.toString().trim()
+                if (value.isNotEmpty()) {
+                    currentSource = selectedForeign
+                    currentTarget = TranslateLanguage.UKRAINIAN
+                    transcript.text = value
+                    translate(value)
+                } else status.text = "Спочатку введи текст."
+            }
+        }
+        column.addView(typedForeignToUk, matchWrap())
         column.addView(section("Розпізнаний текст"))
         transcript = bodyText("Тут з’явиться почута фраза.")
         column.addView(transcript, matchWrap())
