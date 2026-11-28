@@ -419,6 +419,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         autoGeneration++
         autoHandler.removeCallbacksAndMessages(null)
         if (::autoButton.isInitialized) autoButton.text = "▶ Почати автоматичний діалог"
+        setButtons(true)
         status.text = "Автоматичний діалог зупинено."
     }
 
@@ -642,9 +643,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun setButtons(enabled: Boolean) {
-        if (::startUk.isInitialized) startUk.isEnabled = enabled
-        if (::startHu.isInitialized) startHu.isEnabled = enabled
-        if (::foreignLanguage.isInitialized) foreignLanguage.isEnabled = enabled
+        val allow = enabled && !autoDialog
+        if (::startUk.isInitialized) startUk.isEnabled = allow
+        if (::startHu.isInitialized) startHu.isEnabled = allow
+        if (::foreignLanguage.isInitialized) foreignLanguage.isEnabled = allow
     }
     private fun requestMic() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
