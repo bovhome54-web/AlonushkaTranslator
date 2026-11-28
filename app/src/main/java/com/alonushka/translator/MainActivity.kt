@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
@@ -37,6 +38,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var currentTarget = TranslateLanguage.HUNGARIAN
     private var selectedForeign = TranslateLanguage.HUNGARIAN
     private var currentLocale = "uk-UA"
+    private var translationRequestId = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,7 +63,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
         buildUi()
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
             recognizer.setRecognitionListener(object : android.speech.RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) { status.text = "Слухаю… говори" }
                 override fun onBeginningOfSpeech() { status.text = "Розпізнаю мовлення…" }
@@ -69,7 +76,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() { status.text = "Обробляю…" }
                 override fun onError(error: Int) {
-                    status.text = "Не вдалося розпізнати мовлення. Спробуй ще раз."
+                    status.text = recognitionErrorMessage(error)
                     setButtons(true)
                 }
                 override fun onResults(results: Bundle?) {
@@ -212,6 +219,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
 
     private fun begin(source: String, target: String, locale: String) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            status.text = "Надай дозвіл на використання мікрофона."
+            requestMic()
+            return
+        }
         if (!::recognizer.isInitialized) { status.text = "Розпізнавання мовлення недоступне."; return }
         currentSource = source; currentTarget = target; currentLocale = locale
         setButtons(false)
@@ -221,26 +233,39 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         try { recognizer.startListening(intent) }
         catch (e: Exception) { status.text = "Не вдалося запустити мікрофон."; setButtons(true) }
     }
 
     private fun translate(text: String) {
+        // Фіксуємо напрямок для цього запиту, щоб швидке перемикання мов
+        // не змінило мову озвучення вже запущеного перекладу.
+        val source = currentSource
+        val target = currentTarget
+        val requestId = ++translationRequestId
         val client = when {
-            currentSource == TranslateLanguage.UKRAINIAN && currentTarget == TranslateLanguage.HUNGARIAN -> translatorUkHu
-            currentSource == TranslateLanguage.HUNGARIAN -> translatorHuUk
-            currentSource == TranslateLanguage.UKRAINIAN && currentTarget == TranslateLanguage.ITALIAN -> translatorUkIt
-            currentSource == TranslateLanguage.ITALIAN -> translatorItUk
-            currentSource == TranslateLanguage.UKRAINIAN && currentTarget == TranslateLanguage.ENGLISH -> translatorUkEn
-            else -> translatorEnUk
+            source == TranslateLanguage.UKRAINIAN && target == TranslateLanguage.HUNGARIAN -> translatorUkHu
+            source == TranslateLanguage.HUNGARIAN && target == TranslateLanguage.UKRAINIAN -> translatorHuUk
+            source == TranslateLanguage.UKRAINIAN && target == TranslateLanguage.ITALIAN -> translatorUkIt
+            source == TranslateLanguage.ITALIAN && target == TranslateLanguage.UKRAINIAN -> translatorItUk
+            source == TranslateLanguage.UKRAINIAN && target == TranslateLanguage.ENGLISH -> translatorUkEn
+            source == TranslateLanguage.ENGLISH && target == TranslateLanguage.UKRAINIAN -> translatorEnUk
+            else -> {
+                status.text = "Цей напрямок перекладу поки не підтримується."
+                setButtons(true)
+                return
+            }
         }
-        status.text = "Завантажую мовну модель або перекладаю…"
+        status.text = "Перевіряю мовну модель і перекладаю…"
         client.downloadModelIfNeeded(DownloadConditions.Builder().build())
             .addOnSuccessListener {
+                if (requestId != translationRequestId) return@addOnSuccessListener
                 client.translate(text).addOnSuccessListener { result ->
+                    if (requestId != translationRequestId) return@addOnSuccessListener
                     translation.text = result
-                    val lang = when (currentTarget) {
+                    val lang = when (target) {
                         TranslateLanguage.HUNGARIAN -> Locale("hu", "HU")
                         TranslateLanguage.ITALIAN -> Locale("it", "IT")
                         TranslateLanguage.ENGLISH -> Locale.US
@@ -252,19 +277,38 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             tts.language = lang
                             tts.speak(result, TextToSpeech.QUEUE_FLUSH, null, "translation")
                             status.text = "Переклад готовий. Можеш передати телефон співрозмовнику."
-                        } else status.text = "Переклад готовий, але голос цієї мови недоступний у системі."
+                        } else {
+                            status.text = "Переклад готовий, але голос цієї мови не встановлений у телефоні."
+                        }
+                    } else {
+                        status.text = "Переклад готовий. Служба озвучення ще запускається."
                     }
                     setButtons(true)
                 }.addOnFailureListener {
-                    status.text = "Помилка перекладу. Перевір інтернет і спробуй ще раз."
+                    if (requestId != translationRequestId) return@addOnFailureListener
+                    status.text = "Не вдалося перекласти фразу. Спробуй ще раз."
                     setButtons(true)
                 }
             }.addOnFailureListener {
-                status.text = "Не вдалося завантажити мовну модель. Перевір інтернет."
+                if (requestId != translationRequestId) return@addOnFailureListener
+                status.text = "Не вдалося завантажити мовну модель. Підключи інтернет і повтори спробу."
                 setButtons(true)
             }
     }
 
+    private fun recognitionErrorMessage(error: Int): String {
+        return when (error) {
+            SpeechRecognizer.ERROR_AUDIO -> "Проблема з мікрофоном. Перевір дозвіл і мікрофон."
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Немає дозволу на використання мікрофона."
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Служба розпізнавання не має доступу до мережі."
+            SpeechRecognizer.ERROR_NO_MATCH,
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Мову не розпізнано. Говори чіткіше й повтори."
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Розпізнавач зайнятий. Зачекай мить і повтори."
+            SpeechRecognizer.ERROR_SERVER -> "Помилка служби розпізнавання мовлення."
+            else -> "Не вдалося розпізнати мовлення. Спробуй ще раз."
+        }
+    }
     private fun updateDirectionButtons() {
         val foreignName = when (selectedForeign) {
             TranslateLanguage.HUNGARIAN -> "угорська"
