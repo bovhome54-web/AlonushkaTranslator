@@ -93,37 +93,63 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         })
         buildUi()
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-            } else {
-                SpeechRecognizer.createSpeechRecognizer(this)
-            }
+        initializeSpeechRecognizer()
+        requestMic()
+    }
+
+    private fun initializeSpeechRecognizer() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status.text = "Не знайдено службу розпізнавання. Установи або увімкни Google Speech Services."
+            return
+        }
+        try {
+            if (::recognizer.isInitialized) recognizer.destroy()
+            // Використовуємо системну службу розпізнавання — вона надійніше
+            // працює з мовними пакетами, встановленими на телефоні.
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this)
             recognizer.setRecognitionListener(object : android.speech.RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { status.text = "Слухаю… говори" }
-                override fun onBeginningOfSpeech() { status.text = "Розпізнаю мовлення…" }
+                override fun onReadyForSpeech(params: Bundle?) { status.text = "Мікрофон активний — говори" }
+                override fun onBeginningOfSpeech() { status.text = "Чую голос, розпізнаю…" }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { status.text = "Обробляю…" }
+                override fun onEndOfSpeech() { status.text = "Обробляю почуте…" }
                 override fun onError(error: Int) {
                     status.text = recognitionErrorMessage(error)
                     setButtons(true)
+                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                        error == SpeechRecognizer.ERROR_CLIENT) {
+                        try { initializeSpeechRecognizer() } catch (_: Exception) {}
+                    }
                 }
                 override fun onResults(results: Bundle?) {
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull().orEmpty()
-                    if (spoken.isBlank()) { status.text = "Мову не розпізнано"; setButtons(true); return }
+                    if (spoken.isBlank()) {
+                        status.text = "Не розчула слова. Спробуй ще раз."
+                        setButtons(true)
+                        return
+                    }
                     transcript.text = spoken
                     translate(spoken)
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
-        } else {
-            status.text = "На телефоні немає служби розпізнавання мовлення."
+        } catch (e: Exception) {
+            status.text = "Не вдалося запустити службу мікрофона: ${e.message ?: "невідома помилка"}"
         }
-        requestMic()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 10) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                status.text = "Дозвіл на мікрофон надано. Можна говорити."
+                initializeSpeechRecognizer()
+            } else {
+                status.text = "Доступ до мікрофона заборонено. Дозволь його в налаштуваннях Android."
+            }
+        }
     }
 
     private fun buildUi() {
@@ -331,7 +357,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            // Не примушуємо офлайн: на Xiaomi офлайн-пакет може бути відсутній.
+            // Системна служба сама вибере доступний спосіб розпізнавання.
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         }
         try { recognizer.startListening(intent) }
         catch (e: Exception) { status.text = "Не вдалося запустити мікрофон."; setButtons(true) }
