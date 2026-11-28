@@ -57,6 +57,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var listenTarget = TranslateLanguage.HUNGARIAN
     private var listenLocale = "uk-UA"
     private var recognitionActive = false
+    private var detectedAutoSource = TranslateLanguage.UKRAINIAN
+    private var autoLanguageDetection = false
     private var currentSource = TranslateLanguage.UKRAINIAN
     private var currentTarget = TranslateLanguage.HUNGARIAN
     private var selectedForeign = TranslateLanguage.HUNGARIAN
@@ -157,7 +159,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         return
                     }
                     transcript.text = spoken
-                    translate(spoken, listenSource, listenTarget)
+                    val actualSource = if (autoDialog && autoLanguageDetection) detectedAutoSource else listenSource
+                    val actualTarget = if (actualSource == TranslateLanguage.UKRAINIAN)
+                        selectedForeign else TranslateLanguage.UKRAINIAN
+                    if (autoDialog) {
+                        autoPhase = if (actualSource == TranslateLanguage.UKRAINIAN)
+                            AutoPhase.LISTEN_UK else AutoPhase.LISTEN_FOREIGN
+                        status.text = if (actualSource == TranslateLanguage.UKRAINIAN)
+                            "Почула українську. Перекладаю угорською…" else
+                            "Почула угорську. Перекладаю українською…"
+                    }
+                    translate(spoken, actualSource, actualTarget)
+                }
+                override fun onLanguageDetection(results: Bundle?) {
+                    if (Build.VERSION.SDK_INT >= 34 && autoDialog) {
+                        val tag = results?.getString(SpeechRecognizer.DETECTED_LANGUAGE).orEmpty()
+                        detectedAutoSource = when {
+                            tag.startsWith("hu", ignoreCase = true) -> TranslateLanguage.HUNGARIAN
+                            tag.startsWith("uk", ignoreCase = true) -> TranslateLanguage.UKRAINIAN
+                            else -> detectedAutoSource
+                        }
+                        runOnUiThread {
+                            status.text = if (detectedAutoSource == TranslateLanguage.UKRAINIAN)
+                                "Автоматично визначено: УКРАЇНСЬКА" else "Автоматично визначено: УГОРСЬКА"
+                        }
+                    }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -240,7 +266,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         column.addView(startUk, matchWrap())
         column.addView(startHu, matchWrap())
         autoButton = Button(this).apply {
-            text = "▶ Почати автоматичний діалог"
+            text = "▶ Автопереклад українська ⇄ угорська"
             setOnClickListener {
                 if (!autoDialog) {
                     autoDialog = true
@@ -250,7 +276,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (::recognizer.isInitialized) recognizer.cancel()
                     text = "■ Зупинити автоматичний діалог"
                     autoPhase = AutoPhase.LISTEN_UK
-                    status.text = "ЗАРАЗ СЛУХАЮ: УКРАЇНСЬКА"
+                    autoLanguageDetection = true
+                    detectedAutoSource = TranslateLanguage.UKRAINIAN
+                    status.text = "АВТОВИЗНАЧЕННЯ МОВИ: УКРАЇНСЬКА / УГОРСЬКА"
                     begin(TranslateLanguage.UKRAINIAN, selectedForeign, "uk-UA")
                 } else {
                     stopAutoDialogue()
@@ -353,7 +381,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 stopAutoDialogue()
                 if (::recognizer.isInitialized) recognizer.cancel()
                 if (::tts.isInitialized) tts.stop()
-                if (::autoButton.isInitialized) autoButton.text = "▶ Почати автоматичний діалог"
+                if (::autoButton.isInitialized) autoButton.text = "▶ Автопереклад українська ⇄ угорська"
                 status.text = "Озвучення та автоматичний діалог зупинено."
                 setButtons(true)
             }
@@ -393,6 +421,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
+            if (autoDialog && autoLanguageDetection && Build.VERSION.SDK_INT >= 34) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                    arrayListOf("uk-UA", "hu-HU"))
+            }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
@@ -414,6 +448,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun stopAutoDialogue() {
         autoDialog = false
+        autoLanguageDetection = false
         autoPhase = AutoPhase.IDLE
         recognitionActive = false
         autoGeneration++
@@ -452,7 +487,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             else -> return
         }
-        status.text = "Озвучення завершено. ${listeningStatus(nextSource)}"
+        status.text = if (autoLanguageDetection && Build.VERSION.SDK_INT >= 34)
+            "Озвучення завершено. Слухаю обидві мови автоматично…"
+            else "Озвучення завершено. ${listeningStatus(nextSource)}"
         scheduleAutoListen(nextSource, nextTarget, nextLocale, 400)
     }
 
