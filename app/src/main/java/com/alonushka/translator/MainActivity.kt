@@ -19,6 +19,7 @@ import android.widget.*
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.*
 import java.util.Locale
 
@@ -31,6 +32,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var translatorItUk: Translator
     private lateinit var translatorUkEn: Translator
     private lateinit var translatorEnUk: Translator
+    private val languageIdentifier by lazy { LanguageIdentification.getClient() }
     private lateinit var foreignLanguage: Spinner
     private lateinit var directionLabel: TextView
     private lateinit var status: TextView
@@ -57,7 +59,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var listenTarget = TranslateLanguage.HUNGARIAN
     private var listenLocale = "uk-UA"
     private var recognitionActive = false
-    private var detectedAutoSource: String? = null
     private var autoLanguageDetection = false
     private var currentSource = TranslateLanguage.UKRAINIAN
     private var currentTarget = TranslateLanguage.HUNGARIAN
@@ -159,33 +160,38 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         return
                     }
                     transcript.text = spoken
-                    val actualSource = if (autoDialog && autoLanguageDetection)
-                        (detectedAutoSource ?: detectLanguageFromText(spoken)) else listenSource
-                    val actualTarget = if (actualSource == TranslateLanguage.UKRAINIAN)
-                        TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
-                    if (autoDialog) {
-                        autoPhase = AutoPhase.LISTEN_UK
-                        status.text = if (actualSource == TranslateLanguage.UKRAINIAN)
-                            "Почула українську. Перекладаю угорською…" else
-                            "Почула угорську. Перекладаю українською…"
-                    }
-                    translate(spoken, actualSource, actualTarget)
-                }
-                override fun onLanguageDetection(results: Bundle?) {
-                    if (Build.VERSION.SDK_INT >= 34 && autoDialog) {
-                        val tag = results?.getString(SpeechRecognizer.DETECTED_LANGUAGE).orEmpty()
-                        val detected = when {
-                            tag.startsWith("hu", ignoreCase = true) -> TranslateLanguage.HUNGARIAN
-                            tag.startsWith("uk", ignoreCase = true) -> TranslateLanguage.UKRAINIAN
-                            else -> null
-                        }
-                        if (detected != null) {
-                            detectedAutoSource = detected
-                            runOnUiThread {
-                                status.text = if (detected == TranslateLanguage.UKRAINIAN)
-                                    "Автоматично визначено: УКРАЇНСЬКА" else "Автоматично визначено: УГОРСЬКА"
+                    if (autoDialog && autoLanguageDetection) {
+                        status.text = "Визначаю мову фрази…"
+                        languageIdentifier.identifyLanguage(spoken)
+                            .addOnSuccessListener { languageCode ->
+                                if (!autoDialog) return@addOnSuccessListener
+                                val actualSource = when (languageCode) {
+                                    "uk" -> TranslateLanguage.UKRAINIAN
+                                    "hu" -> TranslateLanguage.HUNGARIAN
+                                    else -> null
+                                }
+                                if (actualSource == null) {
+                                    status.text = "Не вдалося впевнено визначити українську чи угорську. Скажи фразу ще раз."
+                                    setButtons(true)
+                                    scheduleAutoListen(TranslateLanguage.UKRAINIAN, TranslateLanguage.HUNGARIAN, "uk-UA", 700)
+                                    return@addOnSuccessListener
+                                }
+                                val actualTarget = if (actualSource == TranslateLanguage.UKRAINIAN)
+                                    TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
+                                autoPhase = AutoPhase.LISTEN_UK
+                                status.text = if (actualSource == TranslateLanguage.UKRAINIAN)
+                                    "Визначено українську. Перекладаю угорською…" else
+                                    "Визначено угорську. Перекладаю українською…"
+                                translate(spoken, actualSource, actualTarget)
                             }
-                        }
+                            .addOnFailureListener {
+                                if (!autoDialog) return@addOnFailureListener
+                                status.text = "Помилка визначення мови. Слухаю ще раз…"
+                                setButtons(true)
+                                scheduleAutoListen(TranslateLanguage.UKRAINIAN, TranslateLanguage.HUNGARIAN, "uk-UA", 700)
+                            }
+                    } else {
+                        translate(spoken, listenSource, listenTarget)
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
@@ -231,15 +237,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }, matchWrap())
         foreignLanguage = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Угорська", "Італійська", "Англійська"))
+                listOf("Угорська"))
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                    selectedForeign = when (position) {
-                        0 -> TranslateLanguage.HUNGARIAN
-                        1 -> TranslateLanguage.ITALIAN
-                        else -> TranslateLanguage.ENGLISH
-                    }
+                    selectedForeign = TranslateLanguage.HUNGARIAN
                     updateDirectionButtons()
                 }
             }
@@ -280,7 +282,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     text = "■ Зупинити автоматичний діалог"
                     autoPhase = AutoPhase.LISTEN_UK
                     autoLanguageDetection = true
-                    detectedAutoSource = null
                     selectedForeign = TranslateLanguage.HUNGARIAN
                     status.text = "АВТОВИЗНАЧЕННЯ МОВИ: УКРАЇНСЬКА / УГОРСЬКА"
                     beginAutoListen(350)
@@ -422,7 +423,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         listenSource = sessionSource
         listenTarget = sessionTarget
         listenLocale = sessionLocale
-        if (autoDialog && autoLanguageDetection) detectedAutoSource = null
         currentSource = sessionSource; currentTarget = sessionTarget; currentLocale = sessionLocale
         setButtons(false)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -495,11 +495,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             "uk-UA",
             delayMs
         )
-    }
-
-    private fun detectLanguageFromText(text: String): String {
-        val hasCyrillic = text.any { it in '\u0400'..'\u04FF' }
-        return if (hasCyrillic) TranslateLanguage.UKRAINIAN else TranslateLanguage.HUNGARIAN
     }
 
     private fun scheduleAutoListen(
