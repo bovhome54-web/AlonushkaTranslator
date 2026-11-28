@@ -5,6 +5,16 @@ plugins {
 android {
     namespace = "com.alonushka.translator"
     compileSdk = 35
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
     defaultConfig {
         applicationId = "com.alonushka.translator"
         minSdk = 26
