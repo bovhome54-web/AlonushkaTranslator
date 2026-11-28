@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
+import android.content.SharedPreferences
+import android.app.AlertDialog
+import android.speech.tts.UtteranceProgressListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
@@ -34,6 +37,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var startUk: Button
     private lateinit var startHu: Button
     private lateinit var typedText: EditText
+    private lateinit var historyView: TextView
+    private lateinit var autoButton: Button
+    private lateinit var prefs: SharedPreferences
+    private var autoDialog = false
+    private var lastTranslation = ""
+    private var lastSpeechLocale = Locale("uk", "UA")
+    private var speechRate = 1.0f
+    private var speechPitch = 1.0f
+    private val historyItems = mutableListOf<String>()
+    private val favoriteItems = linkedSetOf<String>()
     private var currentSource = TranslateLanguage.UKRAINIAN
     private var currentTarget = TranslateLanguage.HUNGARIAN
     private var selectedForeign = TranslateLanguage.HUNGARIAN
@@ -42,6 +55,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences("alonushka_settings", MODE_PRIVATE)
+        speechRate = prefs.getFloat("speech_rate", 1.0f)
+        speechPitch = prefs.getFloat("speech_pitch", 1.0f)
+        historyItems.addAll(prefs.getStringSet("history", emptySet()) ?: emptySet())
+        favoriteItems.addAll(prefs.getStringSet("favorites", emptySet()) ?: emptySet())
         translatorUkHu = Translation.getClient(
             TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.UKRAINIAN)
                 .setTargetLanguage(TranslateLanguage.HUNGARIAN).build())
@@ -61,6 +79,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH)
                 .setTargetLanguage(TranslateLanguage.UKRAINIAN).build())
         tts = TextToSpeech(this, this)
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onError(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                runOnUiThread {
+                    if (autoDialog && utteranceId == "translation") {
+                        val nextSource = currentTarget
+                        val nextTarget = if (nextSource == TranslateLanguage.UKRAINIAN) selectedForeign else TranslateLanguage.UKRAINIAN
+                        begin(nextSource, nextTarget, if (nextSource == TranslateLanguage.UKRAINIAN) "uk-UA" else localeFor(selectedForeign))
+                    }
+                }
+            }
+        })
         buildUi()
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
             recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -155,6 +186,45 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         updateDirectionButtons()
         column.addView(startUk, matchWrap())
         column.addView(startHu, matchWrap())
+        autoButton = Button(this).apply {
+            text = "▶ Почати автоматичний діалог"
+            setOnClickListener {
+                autoDialog = !autoDialog
+                if (autoDialog) {
+                    text = "■ Зупинити автоматичний діалог"
+                    begin(TranslateLanguage.UKRAINIAN, selectedForeign, "uk-UA")
+                } else {
+                    text = "▶ Почати автоматичний діалог"
+                    if (::recognizer.isInitialized) recognizer.cancel()
+                    status.text = "Автоматичний діалог зупинено."
+                }
+            }
+        }
+        column.addView(autoButton, matchWrap())
+        column.addView(Button(this).apply {
+            text = "↻ Повторити останній переклад"
+            setOnClickListener {
+                if (lastTranslation.isNotBlank()) {
+                    tts.language = lastSpeechLocale
+                    tts.setSpeechRate(speechRate); tts.setPitch(speechPitch)
+                    tts.speak(lastTranslation, TextToSpeech.QUEUE_FLUSH, null, "repeat")
+                }
+            }
+        }, matchWrap())
+        column.addView(Button(this).apply {
+            text = "☆ Зберегти останню фразу"
+            setOnClickListener {
+                if (lastTranslation.isNotBlank()) {
+                    favoriteItems.add(transcript.text.toString() + " → " + lastTranslation)
+                    prefs.edit().putStringSet("favorites", favoriteItems).apply()
+                    status.text = "Фразу збережено в улюблені."
+                } else status.text = "Спочатку зроби переклад."
+            }
+        }, matchWrap())
+        column.addView(Button(this).apply {
+            text = "Налаштування голосу"
+            setOnClickListener { showVoiceSettings() }
+        }, matchWrap())
 
         column.addView(section("Або введи текст вручну"))
         typedText = EditText(this).apply {
@@ -199,6 +269,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         column.addView(section("Переклад"))
         translation = bodyText("Тут з’явиться переклад.")
         column.addView(translation, matchWrap())
+        column.addView(section("Історія розмови"))
+        historyView = bodyText("")
+        column.addView(historyView, matchWrap())
+        refreshHistory()
         val stop = Button(this).apply {
             text = "Зупинити озвучення"
             setOnClickListener { if (::tts.isInitialized) tts.stop(); status.text = "Озвучення зупинено." }
@@ -265,6 +339,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 client.translate(text).addOnSuccessListener { result ->
                     if (requestId != translationRequestId) return@addOnSuccessListener
                     translation.text = result
+                    lastTranslation = result
+                    val historyEntry = text + " → " + result
+                    historyItems.add(0, historyEntry)
+                    while (historyItems.size > 30) historyItems.removeAt(historyItems.lastIndex)
+                    prefs.edit().putStringSet("history", historyItems.toSet()).apply()
+                    refreshHistory()
                     val lang = when (target) {
                         TranslateLanguage.HUNGARIAN -> Locale("hu", "HU")
                         TranslateLanguage.ITALIAN -> Locale("it", "IT")
@@ -274,7 +354,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (::tts.isInitialized) {
                         val available = tts.isLanguageAvailable(lang)
                         if (available >= TextToSpeech.LANG_AVAILABLE) {
+                            lastSpeechLocale = lang
                             tts.language = lang
+                            tts.setSpeechRate(speechRate); tts.setPitch(speechPitch)
                             tts.speak(result, TextToSpeech.QUEUE_FLUSH, null, "translation")
                             status.text = "Переклад готовий. Можеш передати телефон співрозмовнику."
                         } else {
@@ -294,6 +376,43 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 status.text = "Не вдалося завантажити мовну модель. Підключи інтернет і повтори спробу."
                 setButtons(true)
             }
+    }
+
+
+    private fun localeFor(language: String): String = when (language) {
+        TranslateLanguage.HUNGARIAN -> "hu-HU"
+        TranslateLanguage.ITALIAN -> "it-IT"
+        else -> "en-US"
+    }
+
+    private fun refreshHistory() {
+        if (::historyView.isInitialized) historyView.text =
+            if (historyItems.isEmpty()) "Тут з'являться останні переклади."
+            else historyItems.take(10).joinToString("\n\n──────────\n\n")
+    }
+
+    private fun showVoiceSettings() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(30, 12, 30, 8) }
+        val rateText = TextView(this).apply { text = "Швидкість озвучення" }
+        val rate = SeekBar(this).apply { max = 15; progress = ((speechRate - 0.5f) * 10).toInt() }
+        rate.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) { speechRate = 0.5f + value / 10f }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        val pitchText = TextView(this).apply { text = "Висота голосу" }
+        val pitch = SeekBar(this).apply { max = 15; progress = ((speechPitch - 0.5f) * 10).toInt() }
+        pitch.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) { speechPitch = 0.5f + value / 10f }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        box.addView(rateText); box.addView(rate); box.addView(pitchText); box.addView(pitch)
+        AlertDialog.Builder(this).setTitle("Налаштування голосу").setView(box)
+            .setPositiveButton("Зберегти") { _, _ ->
+                prefs.edit().putFloat("speech_rate", speechRate).putFloat("speech_pitch", speechPitch).apply()
+                tts.setSpeechRate(speechRate); tts.setPitch(speechPitch)
+            }.setNegativeButton("Скасувати", null).show()
     }
 
     private fun recognitionErrorMessage(error: Int): String {
@@ -330,7 +449,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 10)
     }
     override fun onInit(statusCode: Int) {
-        if (statusCode == TextToSpeech.SUCCESS) tts.language = Locale("uk", "UA")
+        if (statusCode == TextToSpeech.SUCCESS) {
+            tts.language = Locale("uk", "UA")
+            tts.setSpeechRate(speechRate); tts.setPitch(speechPitch)
+        }
     }
     override fun onDestroy() {
         if (::recognizer.isInitialized) { recognizer.stopListening(); recognizer.destroy() }
