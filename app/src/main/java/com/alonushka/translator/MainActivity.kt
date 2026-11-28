@@ -57,7 +57,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var listenTarget = TranslateLanguage.HUNGARIAN
     private var listenLocale = "uk-UA"
     private var recognitionActive = false
-    private var detectedAutoSource = TranslateLanguage.UKRAINIAN
+    private var detectedAutoSource: String? = null
     private var autoLanguageDetection = false
     private var currentSource = TranslateLanguage.UKRAINIAN
     private var currentTarget = TranslateLanguage.HUNGARIAN
@@ -159,12 +159,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         return
                     }
                     transcript.text = spoken
-                    val actualSource = if (autoDialog && autoLanguageDetection) detectedAutoSource else listenSource
+                    val actualSource = if (autoDialog && autoLanguageDetection)
+                        (detectedAutoSource ?: detectLanguageFromText(spoken)) else listenSource
                     val actualTarget = if (actualSource == TranslateLanguage.UKRAINIAN)
-                        selectedForeign else TranslateLanguage.UKRAINIAN
+                        TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
                     if (autoDialog) {
-                        autoPhase = if (actualSource == TranslateLanguage.UKRAINIAN)
-                            AutoPhase.LISTEN_UK else AutoPhase.LISTEN_FOREIGN
+                        autoPhase = AutoPhase.LISTEN_UK
                         status.text = if (actualSource == TranslateLanguage.UKRAINIAN)
                             "Почула українську. Перекладаю угорською…" else
                             "Почула угорську. Перекладаю українською…"
@@ -174,14 +174,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onLanguageDetection(results: Bundle?) {
                     if (Build.VERSION.SDK_INT >= 34 && autoDialog) {
                         val tag = results?.getString(SpeechRecognizer.DETECTED_LANGUAGE).orEmpty()
-                        detectedAutoSource = when {
+                        val detected = when {
                             tag.startsWith("hu", ignoreCase = true) -> TranslateLanguage.HUNGARIAN
                             tag.startsWith("uk", ignoreCase = true) -> TranslateLanguage.UKRAINIAN
-                            else -> detectedAutoSource
+                            else -> null
                         }
-                        runOnUiThread {
-                            status.text = if (detectedAutoSource == TranslateLanguage.UKRAINIAN)
-                                "Автоматично визначено: УКРАЇНСЬКА" else "Автоматично визначено: УГОРСЬКА"
+                        if (detected != null) {
+                            detectedAutoSource = detected
+                            runOnUiThread {
+                                status.text = if (detected == TranslateLanguage.UKRAINIAN)
+                                    "Автоматично визначено: УКРАЇНСЬКА" else "Автоматично визначено: УГОРСЬКА"
+                            }
                         }
                     }
                 }
@@ -277,9 +280,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     text = "■ Зупинити автоматичний діалог"
                     autoPhase = AutoPhase.LISTEN_UK
                     autoLanguageDetection = true
-                    detectedAutoSource = TranslateLanguage.UKRAINIAN
+                    detectedAutoSource = null
+                    selectedForeign = TranslateLanguage.HUNGARIAN
                     status.text = "АВТОВИЗНАЧЕННЯ МОВИ: УКРАЇНСЬКА / УГОРСЬКА"
-                    begin(TranslateLanguage.UKRAINIAN, selectedForeign, "uk-UA")
+                    beginAutoListen(350)
                 } else {
                     stopAutoDialogue()
                 }
@@ -412,25 +416,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             status.text = "Попереднє прослуховування ще завершується…"
             return
         }
-        listenSource = source
-        listenTarget = target
-        listenLocale = locale
-        currentSource = source; currentTarget = target; currentLocale = locale
+        val sessionSource = if (autoDialog && autoLanguageDetection) TranslateLanguage.UKRAINIAN else source
+        val sessionTarget = if (autoDialog && autoLanguageDetection) TranslateLanguage.HUNGARIAN else target
+        val sessionLocale = if (autoDialog && autoLanguageDetection) "uk-UA" else locale
+        listenSource = sessionSource
+        listenTarget = sessionTarget
+        listenLocale = sessionLocale
+        if (autoDialog && autoLanguageDetection) detectedAutoSource = null
+        currentSource = sessionSource; currentTarget = sessionTarget; currentLocale = sessionLocale
         setButtons(false)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, sessionLocale)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, sessionLocale)
             if (autoDialog && autoLanguageDetection && Build.VERSION.SDK_INT >= 34) {
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, SpeechRecognizer.LANGUAGE_SWITCH_BALANCED)
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
                 putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
                     arrayListOf("uk-UA", "hu-HU"))
+                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                    arrayListOf("uk-UA", "hu-HU"))
             }
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            if (Build.VERSION.SDK_INT >= 33) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+            }
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1700L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L)
             // Не примушуємо офлайн: на Xiaomi офлайн-пакет може бути відсутній.
             // Системна служба сама вибере доступний спосіб розпізнавання.
@@ -469,28 +482,24 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun continueAutoWithNextSpeaker() {
         if (!autoDialog) return
         recognitionActive = false
-        val nextSource: String
-        val nextTarget: String
-        val nextLocale: String
-        when (autoPhase) {
-            AutoPhase.SPEAK_FOREIGN -> {
-                nextSource = selectedForeign
-                nextTarget = TranslateLanguage.UKRAINIAN
-                nextLocale = localeFor(selectedForeign)
-                autoPhase = AutoPhase.LISTEN_FOREIGN
-            }
-            AutoPhase.SPEAK_UK -> {
-                nextSource = TranslateLanguage.UKRAINIAN
-                nextTarget = selectedForeign
-                nextLocale = "uk-UA"
-                autoPhase = AutoPhase.LISTEN_UK
-            }
-            else -> return
-        }
-        status.text = if (autoLanguageDetection && Build.VERSION.SDK_INT >= 34)
-            "Озвучення завершено. Слухаю обидві мови автоматично…"
-            else "Озвучення завершено. ${listeningStatus(nextSource)}"
-        scheduleAutoListen(nextSource, nextTarget, nextLocale, 400)
+        autoPhase = AutoPhase.LISTEN_UK
+        status.text = "Озвучення завершено. Знову слухаю українську й угорську…"
+        beginAutoListen(450)
+    }
+
+    private fun beginAutoListen(delayMs: Long = 0) {
+        if (!autoDialog) return
+        scheduleAutoListen(
+            TranslateLanguage.UKRAINIAN,
+            TranslateLanguage.HUNGARIAN,
+            "uk-UA",
+            delayMs
+        )
+    }
+
+    private fun detectLanguageFromText(text: String): String {
+        val hasCyrillic = text.any { it in '\u0400'..'\u04FF' }
+        return if (hasCyrillic) TranslateLanguage.UKRAINIAN else TranslateLanguage.HUNGARIAN
     }
 
     private fun scheduleAutoListen(
@@ -510,7 +519,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 return@postDelayed
             }
             if (recreateRecognizer) initializeSpeechRecognizer()
-            if (autoDialog && generation == autoGeneration) begin(source, target, locale)
+            if (autoDialog && generation == autoGeneration) {
+                if (autoLanguageDetection) begin(TranslateLanguage.UKRAINIAN, TranslateLanguage.HUNGARIAN, "uk-UA")
+                else begin(source, target, locale)
+            }
         }, delayMs)
     }
 
@@ -636,16 +648,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val rateText = TextView(this).apply { text = "Швидкість озвучення" }
         val rate = SeekBar(this).apply { max = 15; progress = ((speechRate - 0.5f) * 10).toInt() }
         rate.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) { speechRate = 0.5f + value / 10f }
+            override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
+                speechRate = 0.5f + value / 10f
+                if (fromUser) rateText.text = "Швидкість озвучення: ${"%.1f".format(speechRate)}×"
+            }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) { previewVoiceSettings() }
         })
         val pitchText = TextView(this).apply { text = "Висота голосу" }
         val pitch = SeekBar(this).apply { max = 15; progress = ((speechPitch - 0.5f) * 10).toInt() }
         pitch.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) { speechPitch = 0.5f + value / 10f }
+            override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
+                speechPitch = 0.5f + value / 10f
+                if (fromUser) pitchText.text = "Висота голосу: ${"%.1f".format(speechPitch)}"
+            }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) { previewVoiceSettings() }
         })
         box.addView(rateText); box.addView(rate); box.addView(pitchText); box.addView(pitch)
         AlertDialog.Builder(this).setTitle("Налаштування голосу").setView(box)
@@ -653,6 +671,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 prefs.edit().putFloat("speech_rate", speechRate).putFloat("speech_pitch", speechPitch).apply()
                 tts.setSpeechRate(speechRate); tts.setPitch(speechPitch)
             }.setNegativeButton("Скасувати", null).show()
+    }
+
+    private fun previewVoiceSettings() {
+        if (!::tts.isInitialized) return
+        val phrase = "Це тест голосу. Перевір швидкість і висоту звучання."
+        tts.stop()
+        tts.language = Locale("uk", "UA")
+        tts.setSpeechRate(speechRate)
+        tts.setPitch(speechPitch)
+        tts.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "voice_preview")
     }
 
     private fun recognitionErrorMessage(error: Int): String {
