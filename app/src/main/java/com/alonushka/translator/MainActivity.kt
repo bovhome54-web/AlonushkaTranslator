@@ -164,16 +164,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     transcript.text = spoken
                     if (autoDialog && autoLanguageDetection) {
                         status.text = "Визначаю мову фрази…"
+                        val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.map { it.trim() }?.filter { it.isNotBlank() }?.distinct().orEmpty()
                         languageIdentifier.identifyLanguage(spoken)
                             .addOnSuccessListener { languageCode ->
                                 if (!autoDialog) return@addOnSuccessListener
                                 val actualSource = when (languageCode) {
                                     "uk" -> TranslateLanguage.UKRAINIAN
                                     "hu" -> TranslateLanguage.HUNGARIAN
-                                    else -> null
+                                    else -> guessAutoLanguage(spoken)
                                 }
-                                if (actualSource == null) {
-                                    status.text = "Не вдалося впевнено визначити українську чи угорську. Скажи фразу ще раз."
+                                val chosenText = if (actualSource == null) null else
+                                    alternatives.firstOrNull { guessAutoLanguage(it) == actualSource } ?: spoken
+                                if (actualSource == null || chosenText == null) {
+                                    status.text = "Мову цієї короткої фрази не вдалося визначити. Повтори трохи довше."
                                     setButtons(true)
                                     scheduleAutoListen(TranslateLanguage.UKRAINIAN, TranslateLanguage.HUNGARIAN, "uk-UA", 700)
                                     return@addOnSuccessListener
@@ -184,13 +188,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 status.text = if (actualSource == TranslateLanguage.UKRAINIAN)
                                     "Визначено українську. Перекладаю угорською…" else
                                     "Визначено угорську. Перекладаю українською…"
-                                translate(spoken, actualSource, actualTarget)
+                                if (chosenText != spoken) status.text = "Уточнила розпізнану фразу за альтернативним варіантом…"
+                                translate(chosenText, actualSource, actualTarget)
                             }
                             .addOnFailureListener {
                                 if (!autoDialog) return@addOnFailureListener
-                                status.text = "Помилка визначення мови. Слухаю ще раз…"
-                                setButtons(true)
-                                scheduleAutoListen(TranslateLanguage.UKRAINIAN, TranslateLanguage.HUNGARIAN, "uk-UA", 700)
+                                val fallback = guessAutoLanguage(spoken)
+                                if (fallback != null) {
+                                    val target = if (fallback == TranslateLanguage.UKRAINIAN)
+                                        TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
+                                    status.text = "Мову визначено за текстом. Перекладаю…"
+                                    translate(spoken, fallback, target)
+                                } else {
+                                    status.text = "Не вдалося визначити мову. Повтори фразу трохи довше."
+                                    setButtons(true)
+                                    scheduleAutoListen(TranslateLanguage.UKRAINIAN, TranslateLanguage.HUNGARIAN, "uk-UA", 700)
+                                }
                             }
                     } else {
                         translate(spoken, listenSource, listenTarget)
@@ -470,6 +483,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setButtons(true)
             if (autoDialog) scheduleAutoListen(source, target, locale, 1000, recreateRecognizer = true)
         }
+    }
+
+    // Резервне визначення для випадків, коли ML Kit повертає "und".
+    // Кирилиця однозначно відділяє українську; угорська визначається за характерними літерами та словами.
+    private fun guessAutoLanguage(value: String): String? {
+        val text = value.lowercase(Locale.ROOT)
+        val cyrillic = text.count { it in 'а'..'я' || it in 'іїєґ' }
+        val latin = text.count { it in 'a'..'z' || it in "áéíóöőúüű" }
+        if (cyrillic >= 2 && cyrillic >= latin) return TranslateLanguage.UKRAINIAN
+        val hungarianMarks = text.count { it in "áéíóöőúüű" }
+        val hungarianWords = setOf("és", "hogy", "nem", "igen", "van", "vagyok", "kérem", "köszönöm",
+            "szia", "jó", "napot", "ezt", "azt", "mert", "meg", "hol", "mit", "miért")
+        val hasHungarianWord = text.split(Regex("[^\\p{L}]+")).any { it in hungarianWords }
+        if (latin >= 2 && (hungarianMarks > 0 || hasHungarianWord)) return TranslateLanguage.HUNGARIAN
+        return null
     }
 
     private fun stopAutoDialogue() {
