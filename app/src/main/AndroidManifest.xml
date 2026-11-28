@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
-    <application android:theme="@style/AppTheme" android:label="Альонушка Перекладач"
+    <application android:theme="@style/AppTheme" android:label="Альонушка Перекладач" android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="false" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
