@@ -489,7 +489,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     // Кирилиця однозначно відділяє українську; угорська визначається за характерними літерами та словами.
     private fun guessAutoLanguage(value: String): String? {
         val text = value.lowercase(Locale.ROOT)
-        val cyrillic = text.count { it in 'а'..'я' || it in 'іїєґ' }
+        val cyrillic = text.count { it in 'а'..'я' || it in "іїєґ" }
         val latin = text.count { it in 'a'..'z' || it in "áéíóöőúüű" }
         if (cyrillic >= 2 && cyrillic >= latin) return TranslateLanguage.UKRAINIAN
         val hungarianMarks = text.count { it in "áéíóöőúüű" }
