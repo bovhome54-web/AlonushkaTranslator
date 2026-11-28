@@ -212,6 +212,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }, matchWrap())
         column.addView(Button(this).apply {
+            text = "Завантажити офлайн-мову"
+            setOnClickListener { downloadSelectedModels() }
+        }, matchWrap())
+        column.addView(Button(this).apply {
+            text = "Мої улюблені фрази"
+            setOnClickListener {
+                val items = favoriteItems.toList()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Улюблені фрази")
+                    .setItems(if (items.isEmpty()) arrayOf("Поки немає збережених фраз") else items.toTypedArray()) { _, which ->
+                        if (items.isNotEmpty()) {
+                            typedText.setText(items[which].substringBefore(" → "))
+                        }
+                    }.setPositiveButton("Закрити", null).show()
+            }
+        }, matchWrap())
+        column.addView(Button(this).apply {
             text = "☆ Зберегти останню фразу"
             setOnClickListener {
                 if (lastTranslation.isNotBlank()) {
@@ -275,7 +292,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         refreshHistory()
         val stop = Button(this).apply {
             text = "Зупинити озвучення"
-            setOnClickListener { if (::tts.isInitialized) tts.stop(); status.text = "Озвучення зупинено." }
+            setOnClickListener {
+                autoDialog = false
+                if (::recognizer.isInitialized) recognizer.cancel()
+                if (::tts.isInitialized) tts.stop()
+                if (::autoButton.isInitialized) autoButton.text = "▶ Почати автоматичний діалог"
+                status.text = "Озвучення та автоматичний діалог зупинено."
+                setButtons(true)
+            }
         }
         column.addView(stop, matchWrap())
         setContentView(scroll)
@@ -378,6 +402,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
     }
 
+
+
+    private fun downloadSelectedModels() {
+        val pair = when (selectedForeign) {
+            TranslateLanguage.HUNGARIAN -> listOf(translatorUkHu, translatorHuUk)
+            TranslateLanguage.ITALIAN -> listOf(translatorUkIt, translatorItUk)
+            else -> listOf(translatorUkEn, translatorEnUk)
+        }
+        status.text = "Завантажую дві мовні моделі для офлайн-режиму…"
+        var completed = 0
+        pair.forEach { client ->
+            client.downloadModelIfNeeded(DownloadConditions.Builder().build())
+                .addOnSuccessListener {
+                    completed++
+                    if (completed == pair.size) status.text = "Обидві мовні моделі завантажені. Переклад цієї пари доступний офлайн."
+                }
+                .addOnFailureListener {
+                    status.text = "Не вдалося завантажити модель. Перевір інтернет і вільне місце."
+                }
+        }
+    }
 
     private fun localeFor(language: String): String = when (language) {
         TranslateLanguage.HUNGARIAN -> "hu-HU"
