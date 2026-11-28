@@ -21,6 +21,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var tts: TextToSpeech
     private lateinit var translatorUkHu: Translator
     private lateinit var translatorHuUk: Translator
+    private lateinit var translatorUkIt: Translator
+    private lateinit var translatorItUk: Translator
+    private lateinit var foreignLanguage: Spinner
+    private lateinit var directionLabel: TextView
     private lateinit var status: TextView
     private lateinit var transcript: TextView
     private lateinit var translation: TextView
@@ -28,6 +32,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var startHu: Button
     private var currentSource = TranslateLanguage.UKRAINIAN
     private var currentTarget = TranslateLanguage.HUNGARIAN
+    private var selectedForeign = TranslateLanguage.HUNGARIAN
     private var currentLocale = "uk-UA"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,6 +42,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 .setTargetLanguage(TranslateLanguage.HUNGARIAN).build())
         translatorHuUk = Translation.getClient(
             TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.HUNGARIAN)
+                .setTargetLanguage(TranslateLanguage.UKRAINIAN).build())
+        translatorUkIt = Translation.getClient(
+            TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.UKRAINIAN)
+                .setTargetLanguage(TranslateLanguage.ITALIAN).build())
+        translatorItUk = Translation.getClient(
+            TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ITALIAN)
                 .setTargetLanguage(TranslateLanguage.UKRAINIAN).build())
         tts = TextToSpeech(this, this)
         buildUi()
@@ -82,16 +93,42 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         column.addView(title, matchWrap())
         column.addView(TextView(this).apply {
-            text = "Українська  ⇄  Угорська"
-            textSize = 17f; gravity = Gravity.CENTER; setPadding(0, 10, 0, 22)
+            text = "Українська — основна мова"
+            textSize = 17f; gravity = Gravity.CENTER; setPadding(0, 10, 0, 8)
         }, matchWrap())
+        column.addView(TextView(this).apply {
+            text = "Мова співрозмовника:"
+            textSize = 16f; gravity = Gravity.CENTER
+        }, matchWrap())
+        foreignLanguage = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Угорська", "Італійська"))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    selectedForeign = if (position == 0) TranslateLanguage.HUNGARIAN else TranslateLanguage.ITALIAN
+                    updateDirectionButtons()
+                }
+            }
+        }
+        column.addView(foreignLanguage, matchWrap())
         status = TextView(this).apply {
             text = "Готово. Обери мову та натисни кнопку."
             textSize = 15f; gravity = Gravity.CENTER; setPadding(12, 12, 12, 18)
         }
         column.addView(status, matchWrap())
-        startUk = Button(this).apply { text = "🎙 Я говорю українською → угорська"; setOnClickListener { begin(TranslateLanguage.UKRAINIAN, TranslateLanguage.HUNGARIAN, "uk-UA") } }
-        startHu = Button(this).apply { text = "🎙 Співрозмовник говорить угорською → українська"; setOnClickListener { begin(TranslateLanguage.HUNGARIAN, TranslateLanguage.UKRAINIAN, "hu-HU") } }
+        directionLabel = TextView(this).apply {
+            textSize = 14f; gravity = Gravity.CENTER; setPadding(0, 8, 0, 8)
+        }
+        column.addView(directionLabel, matchWrap())
+        startUk = Button(this).apply {
+            setOnClickListener { begin(TranslateLanguage.UKRAINIAN, selectedForeign, "uk-UA") }
+        }
+        startHu = Button(this).apply {
+            setOnClickListener { begin(selectedForeign, TranslateLanguage.UKRAINIAN,
+                if (selectedForeign == TranslateLanguage.HUNGARIAN) "hu-HU" else "it-IT") }
+        }
+        updateDirectionButtons()
         column.addView(startUk, matchWrap())
         column.addView(startHu, matchWrap())
         column.addView(section("Розпізнаний текст"))
@@ -135,13 +172,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun translate(text: String) {
-        val client = if (currentSource == TranslateLanguage.UKRAINIAN) translatorUkHu else translatorHuUk
+        val client = when {
+            currentSource == TranslateLanguage.UKRAINIAN && currentTarget == TranslateLanguage.HUNGARIAN -> translatorUkHu
+            currentSource == TranslateLanguage.HUNGARIAN -> translatorHuUk
+            currentSource == TranslateLanguage.UKRAINIAN && currentTarget == TranslateLanguage.ITALIAN -> translatorUkIt
+            else -> translatorItUk
+        }
         status.text = "Завантажую мовну модель або перекладаю…"
         client.downloadModelIfNeeded(DownloadConditions.Builder().build())
             .addOnSuccessListener {
                 client.translate(text).addOnSuccessListener { result ->
                     translation.text = result
-                    val lang = if (currentTarget == TranslateLanguage.HUNGARIAN) Locale("hu", "HU") else Locale("uk", "UA")
+                    val lang = when (currentTarget) {
+                        TranslateLanguage.HUNGARIAN -> Locale("hu", "HU")
+                        TranslateLanguage.ITALIAN -> Locale("it", "IT")
+                        else -> Locale("uk", "UA")
+                    }
                     if (::tts.isInitialized) {
                         val available = tts.isLanguageAvailable(lang)
                         if (available >= TextToSpeech.LANG_AVAILABLE) {
@@ -161,9 +207,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
     }
 
+    private fun updateDirectionButtons() {
+        val foreignName = if (selectedForeign == TranslateLanguage.HUNGARIAN) "угорська" else "італійська"
+        startUk.text = "🎙 Я говорю українською → $foreignName"
+        startHu.text = "🎙 Співрозмовник говорить $foreignName → українська"
+        directionLabel.text = "Українська ⇄ $foreignName"
+    }
+
     private fun setButtons(enabled: Boolean) {
         if (::startUk.isInitialized) startUk.isEnabled = enabled
         if (::startHu.isInitialized) startHu.isEnabled = enabled
+        if (::foreignLanguage.isInitialized) foreignLanguage.isEnabled = enabled
     }
     private fun requestMic() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -177,6 +231,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (::tts.isInitialized) { tts.stop(); tts.shutdown() }
         if (::translatorUkHu.isInitialized) translatorUkHu.close()
         if (::translatorHuUk.isInitialized) translatorHuUk.close()
+        if (::translatorUkIt.isInitialized) translatorUkIt.close()
+        if (::translatorItUk.isInitialized) translatorItUk.close()
         super.onDestroy()
     }
 }
