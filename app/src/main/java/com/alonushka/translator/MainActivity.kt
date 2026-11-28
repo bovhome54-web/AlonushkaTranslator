@@ -128,7 +128,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             recognizer.setRecognitionListener(object : android.speech.RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     recognitionActive = true
-                    status.text = if (autoDialog) listeningStatus(listenSource) else "Мікрофон активний — говори"
+                    status.text = if (autoDialog && autoLanguageDetection)
+                        "МІКРОФОН АКТИВНИЙ — СЛУХАЮ УКРАЇНСЬКУ ТА УГОРСЬКУ"
+                    else if (autoDialog) listeningStatus(listenSource) else "Мікрофон активний — говори"
                 }
                 override fun onBeginningOfSpeech() { status.text = "Чую голос, розпізнаю…" }
                 override fun onRmsChanged(rmsdB: Float) {}
@@ -208,8 +210,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 status.text = "Дозвіл на мікрофон надано. Можна говорити."
                 initializeSpeechRecognizer()
+                if (autoDialog && autoLanguageDetection) beginAutoListen(500)
             } else {
                 status.text = "Доступ до мікрофона заборонено. Дозволь його в налаштуваннях Android."
+                if (autoDialog) stopAutoDialogue()
             }
         }
     }
@@ -284,7 +288,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     autoLanguageDetection = true
                     selectedForeign = TranslateLanguage.HUNGARIAN
                     status.text = "АВТОВИЗНАЧЕННЯ МОВИ: УКРАЇНСЬКА / УГОРСЬКА"
-                    beginAutoListen(350)
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        if (!::recognizer.isInitialized) initializeSpeechRecognizer()
+                        beginAutoListen(500)
+                    } else {
+                        status.text = "Надай дозвіл на мікрофон для автоматичного перекладу."
+                        requestMic()
+                    }
                 } else {
                     stopAutoDialogue()
                 }
@@ -417,9 +427,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             status.text = "Попереднє прослуховування ще завершується…"
             return
         }
-        val sessionSource = if (autoDialog && autoLanguageDetection) TranslateLanguage.UKRAINIAN else source
-        val sessionTarget = if (autoDialog && autoLanguageDetection) TranslateLanguage.HUNGARIAN else target
-        val sessionLocale = if (autoDialog && autoLanguageDetection) "uk-UA" else locale
+        val autoListening = autoDialog && autoLanguageDetection
+        val sessionSource = if (autoListening) TranslateLanguage.UKRAINIAN else source
+        val sessionTarget = if (autoListening) TranslateLanguage.HUNGARIAN else target
+        val sessionLocale = if (autoListening) "uk-UA" else locale
         listenSource = sessionSource
         listenTarget = sessionTarget
         listenLocale = sessionLocale
@@ -427,15 +438,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         setButtons(false)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, sessionLocale)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, sessionLocale)
-            if (autoDialog && autoLanguageDetection && Build.VERSION.SDK_INT >= 34) {
+            if (autoListening && Build.VERSION.SDK_INT >= 34) {
+                // Не задаємо одну початкову мову: служба має слухати обидві.
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
                 putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
                     arrayListOf("uk-UA", "hu-HU"))
                 putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
                     arrayListOf("uk-UA", "hu-HU"))
+            } else {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, sessionLocale)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, sessionLocale)
             }
             if (Build.VERSION.SDK_INT >= 33) {
                 putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
@@ -509,6 +522,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         autoHandler.removeCallbacksAndMessages(null)
         autoHandler.postDelayed({
             if (!autoDialog || generation != autoGeneration) return@postDelayed
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                status.text = "Немає дозволу на мікрофон. Дозволь доступ у налаштуваннях Android."
+                return@postDelayed
+            }
             if (recognitionActive) {
                 scheduleAutoListen(source, target, locale, 250)
                 return@postDelayed
