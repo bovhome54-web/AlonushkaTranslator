@@ -182,8 +182,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 val best = detected
                                     .filter { it.languageTag == "uk" || it.languageTag == "hu" }
                                     .maxByOrNull { it.confidence }
-                                // Спочатку довіряємо системному callback Android 14+,
-                                // який визначає мову безпосередньо з аудіо, а не з готового тексту.
+                                // Пріоритет має визначення мови безпосередньо з аудіо.
                                 val systemSource = when {
                                     lastDetectedSpeechLanguage?.startsWith("uk", true) == true ->
                                         TranslateLanguage.UKRAINIAN
@@ -191,11 +190,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                         TranslateLanguage.HUNGARIAN
                                     else -> null
                                 }
-                                // У цій парі мов алфавіт розпізнаного тексту — найнадійніша
-                                // ознака: кирилиця означає українську, латиниця — угорську.
-                                // Не дозволяємо помилковому системному callback перекрити текст.
                                 val textSource = guessAutoLanguage(spoken)
-                                val detectedSource = textSource ?: systemSource ?: when (best?.languageTag) {
+                                val detectedSource = systemSource ?: when (best?.languageTag) {
                                     "uk" -> TranslateLanguage.UKRAINIAN
                                     "hu" -> TranslateLanguage.HUNGARIAN
                                     else -> null
@@ -306,7 +302,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         column.addView(title, matchWrap())
         column.addView(TextView(this).apply {
-            text = "Українська — основна мова"
+            text = "Українська та угорська — рівноправні мови. Автовизначення."
             textSize = 17f; gravity = Gravity.CENTER; setPadding(0, 10, 0, 8)
         }, matchWrap())
         column.addView(TextView(this).apply {
@@ -504,7 +500,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val autoListening = autoDialog && autoLanguageDetection
         val sessionSource = if (autoListening) TranslateLanguage.UKRAINIAN else source
         val sessionTarget = if (autoListening) TranslateLanguage.HUNGARIAN else target
-        val sessionLocale = if (autoListening) "uk-UA" else locale
+        val sessionLocale = if (autoListening) "" else locale
         listenSource = sessionSource
         listenTarget = sessionTarget
         listenLocale = sessionLocale
@@ -514,18 +510,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         bestPartialTranscript = ""
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            if (autoListening && Build.VERSION.SDK_INT >= 34) {
-                // Не задаємо одну початкову мову: служба має слухати обидві.
-                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
-                if (Build.VERSION.SDK_INT >= 35) {
-                    // Не обмежуємо визначення лише першими секундами фрази.
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_INITIAL_ACTIVE_DURATION_TIME_MILLIS, 10000)
+            if (autoListening) {
+                // Не встановлюємо EXTRA_LANGUAGE: жодна мова не є головною.
+                if (Build.VERSION.SDK_INT >= 34) {
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_INITIAL_ACTIVE_DURATION_TIME_MILLIS, 10000)
+                    }
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                        arrayListOf("uk-UA", "hu-HU"))
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                        arrayListOf("uk-UA", "hu-HU"))
                 }
-                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
-                    arrayListOf("uk-UA", "hu-HU"))
-                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
-                    arrayListOf("uk-UA", "hu-HU"))
             } else {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, sessionLocale)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, sessionLocale)
