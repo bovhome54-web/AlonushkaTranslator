@@ -190,15 +190,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                         TranslateLanguage.HUNGARIAN
                                     else -> null
                                 }
+                                // Спочатку беремо мову, яку визначила служба розпізнавання аудіо.
+                                // Якщо її немає, використовуємо ML Kit, але лише за достатньої впевненості.
+                                // Останній резерв — аналіз уже розпізнаного тексту.
                                 val textSource = guessAutoLanguage(spoken)
-                                val detectedSource = systemSource ?: when (best?.languageTag) {
+                                val mlKitSource = when (best?.languageTag) {
                                     "uk" -> TranslateLanguage.UKRAINIAN
                                     "hu" -> TranslateLanguage.HUNGARIAN
                                     else -> null
                                 }
                                 val confidence = best?.confidence ?: 0f
-                                val actualSource = if (confidence >= 0.25f || detectedSource != null)
-                                    detectedSource else null
+                                val actualSource = systemSource
+                                    ?: if (confidence >= 0.25f) mlKitSource else null
+                                    ?: textSource
                                 val chosenText = if (actualSource == null) null else
                                     alternatives.firstOrNull { guessAutoLanguage(it) == actualSource } ?: spoken
                                 if (actualSource == null || chosenText == null) {
