@@ -25,6 +25,7 @@ import java.util.Locale
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var recognizer: SpeechRecognizer
+    private lateinit var whisperEngine: WhisperAutoEngine
     private lateinit var tts: TextToSpeech
     private lateinit var translatorUkHu: Translator
     private lateinit var translatorHuUk: Translator
@@ -71,6 +72,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("alonushka_settings", MODE_PRIVATE)
+        whisperEngine = WhisperAutoEngine(filesDir, { message -> runOnUiThread { status.text = message } }, { spoken, lang ->
+            runOnUiThread {
+                if (autoDialog) {
+                    transcript.text = spoken
+                    val source = if (lang == "uk") TranslateLanguage.UKRAINIAN else TranslateLanguage.HUNGARIAN
+                    val target = if (lang == "uk") TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
+                    status.text = if (lang == "uk") "Whisper визначив українську. Перекладаю угорською…" else "Whisper визначив угорську. Перекладаю українською…"
+                    translate(spoken, source, target)
+                }
+            }
+        })
         speechRate = prefs.getFloat("speech_rate", 1.0f)
         speechPitch = prefs.getFloat("speech_pitch", 1.0f)
         historyItems.addAll(prefs.getStringSet("history", emptySet()) ?: emptySet())
@@ -354,23 +366,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "▶ Автопереклад українська ⇄ угорська"
             setOnClickListener {
                 if (!autoDialog) {
+                    if (!whisperEngine.isModelReady()) {
+                        status.text = "Спочатку натисни кнопку «Завантажити модель Whisper»."
+                        return@setOnClickListener
+                    }
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        status.text = "Надай дозвіл на мікрофон для Whisper."
+                        requestMic()
+                        return@setOnClickListener
+                    }
                     autoDialog = true
                     autoGeneration++
                     autoHandler.removeCallbacksAndMessages(null)
                     if (::tts.isInitialized) tts.stop()
                     if (::recognizer.isInitialized) recognizer.cancel()
                     text = "■ Зупинити автоматичний діалог"
-                    autoPhase = AutoPhase.LISTEN_UK
-                    autoLanguageDetection = true
+                    autoLanguageDetection = false
                     selectedForeign = TranslateLanguage.HUNGARIAN
-                    status.text = "АВТОВИЗНАЧЕННЯ МОВИ: УКРАЇНСЬКА / УГОРСЬКА"
-                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        if (!::recognizer.isInitialized) initializeSpeechRecognizer()
-                        beginAutoListen(500)
-                    } else {
-                        status.text = "Надай дозвіл на мікрофон для автоматичного перекладу."
-                        requestMic()
-                    }
+                    status.text = "Запускаю Whisper: українська ⇄ угорська…"
+                    whisperEngine.start()
                 } else {
                     stopAutoDialogue()
                 }
@@ -388,7 +402,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }, matchWrap())
         column.addView(Button(this).apply {
-            text = "Завантажити офлайн-мову"
+            text = "Завантажити модель Whisper (~150 МБ)"
+            setOnClickListener { whisperEngine.downloadModel() }
+        }, matchWrap())
+        column.addView(Button(this).apply {
+            text = "Завантажити офлайн-мову перекладу"
             setOnClickListener { downloadSelectedModels() }
         }, matchWrap())
         column.addView(Button(this).apply {
@@ -576,6 +594,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun stopAutoDialogue() {
         autoDialog = false
         autoLanguageDetection = false
+        if (::whisperEngine.isInitialized) whisperEngine.stop()
         autoPhase = AutoPhase.IDLE
         recognitionActive = false
         autoGeneration++
