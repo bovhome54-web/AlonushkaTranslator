@@ -14,7 +14,7 @@ Java_com_alonushka_translator_WhisperNative_init(JNIEnv* e, jobject, jstring pat
 
 static std::string run_decode(whisper_context* c, const float* audio, int n, const char* lang, bool detect) {
     whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
-    p.n_threads = 4;
+    p.n_threads = 6;
     p.language = lang;
     p.detect_language = detect;
     p.translate = false;
@@ -45,10 +45,9 @@ Java_com_alonushka_translator_WhisperNative_transcribe(JNIEnv* e, jobject, jlong
     if (!c) return e->NewStringUTF("");
     jfloat* d = e->GetFloatArrayElements(a, nullptr);
     jsize n = e->GetArrayLength(a);
+    // One decoding pass only: retrying the same long recording in three modes
+    // multiplied latency without improving most successful recognitions.
     std::string out = run_decode(c, d, n, "auto", true);
-    // If automatic language detection returns nothing, retry explicitly in both supported languages.
-    if (out.empty()) out = run_decode(c, d, n, "uk", false);
-    if (out.empty()) out = run_decode(c, d, n, "hu", false);
     e->ReleaseFloatArrayElements(a, d, JNI_ABORT);
     return e->NewStringUTF(out.c_str());
 }
