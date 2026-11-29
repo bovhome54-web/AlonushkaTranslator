@@ -66,7 +66,16 @@ class WhisperAutoEngine(private val filesDir:File,private val onStatus:(String)-
      val audio=if(usable>0)phrase.subList(0,usable).toFloatArray() else FloatArray(0)
      if(audio.size>=RATE*7/10){
       onStatus("Розпізнаю аудіо (${audio.size/RATE} с, пік $peak)…")
-      val spoken=WhisperNative.transcribe(context,audio).trim()
+      // Підсилюємо тихий запис перед Whisper, не допускаючи цифрового кліпінгу.
+      var audioPeak=0.0f
+      for(sample in audio) audioPeak=maxOf(audioPeak,kotlin.math.abs(sample))
+      val gain=if(audioPeak>0.0005f) (0.72f/audioPeak).coerceIn(1.0f,12.0f) else 1.0f
+      val normalized=FloatArray(audio.size){i ->
+       val sample=audio[i]
+       if(kotlin.math.abs(sample)<0.0015f) 0.0f else (sample*gain).coerceIn(-0.98f,0.98f)
+      }
+      onStatus("Розпізнаю аудіо (${audio.size/RATE} с, пік $peak, підсилення ×${"%.1f".format(gain)})…")
+      val spoken=WhisperNative.transcribe(context,normalized).trim()
       val lang=WhisperNative.detectedLanguage(context)
       if(spoken.isNotBlank()){paused.set(true);onPhrase(spoken,lang)}
       else onStatus("Whisper не розібрав запис. Спробуй коротшу фразу без довгих пауз.")
