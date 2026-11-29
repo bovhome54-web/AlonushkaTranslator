@@ -449,11 +449,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }, matchWrap())
         foreignLanguage = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Угорська"))
+                listOf("Угорська", "Італійська"))
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                    selectedForeign = TranslateLanguage.HUNGARIAN
+                    selectedForeign = if (position == 1) TranslateLanguage.ITALIAN else TranslateLanguage.HUNGARIAN
                     updateDirectionButtons()
                 }
             }
@@ -611,6 +611,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         historyView = bodyText("")
         column.addView(historyView, matchWrap())
         refreshHistory()
+        column.addView(Button(this).apply {
+            text = "Очистити історію"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Очистити історію перекладів?")
+                    .setMessage("Усі записи історії буде видалено. Улюблені фрази залишаться.")
+                    .setNegativeButton("Скасувати", null)
+                    .setPositiveButton("Очистити") { _, _ ->
+                        historyItems.clear()
+                        prefs.edit().remove("history").apply()
+                        refreshHistory()
+                        status.text = "Історію перекладів очищено."
+                    }
+                    .show()
+            }
+        }, matchWrap())
         val stop = Button(this).apply {
             text = "Зупинити озвучення"
             setOnClickListener {
