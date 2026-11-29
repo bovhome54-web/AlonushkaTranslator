@@ -76,10 +76,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             runOnUiThread {
                 if (autoDialog) {
                     transcript.text = spoken
-                    val source = if (lang == "uk") TranslateLanguage.UKRAINIAN else TranslateLanguage.HUNGARIAN
-                    val target = if (lang == "uk") TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
-                    status.text = if (lang == "uk") "Whisper визначив українську. Перекладаю угорською…" else "Whisper визначив угорську. Перекладаю українською…"
-                    translate(spoken, source, target)
+                    // Якщо акустичне визначення Whisper помилилося, перевіряємо сам текст.
+                    val source = when (lang) {
+                        "uk" -> TranslateLanguage.UKRAINIAN
+                        "hu" -> TranslateLanguage.HUNGARIAN
+                        else -> guessAutoLanguage(spoken)
+                    }
+                    if (source == null) {
+                        status.text = "Whisper почув: $spoken. Мову не визначено — повтори фразу."
+                    } else {
+                        val target = if (source == TranslateLanguage.UKRAINIAN)
+                            TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
+                        status.text = if (source == TranslateLanguage.UKRAINIAN)
+                            "Whisper розпізнав українську. Перекладаю угорською…"
+                        else "Whisper розпізнав угорську. Перекладаю українською…"
+                        translate(spoken, source, target)
+                    }
                 }
             }
         })
