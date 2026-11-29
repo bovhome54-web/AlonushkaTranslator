@@ -392,8 +392,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     text = "■ Зупинити автоматичний діалог"
                     autoLanguageDetection = true
                     selectedForeign = TranslateLanguage.HUNGARIAN
-                    status.text = "Запускаю системне розпізнавання: українська ⇄ угорська…"
-                    beginAutoListen(300)
+                    if (!whisperEngine.isModelReady()) {
+                        status.text = "Модель Whisper не знайдена. Завантаж її перед запуском."
+                        autoDialog = false
+                        text = "▶ Почати автоматичний діалог"
+                        return@setOnClickListener
+                    }
+                    status.text = "Запускаю Whisper: українська ⇄ угорська…"
+                    whisperEngine.start()
                 } else {
                     stopAutoDialogue()
                 }
@@ -592,11 +598,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (cyrillic >= 2 && cyrillic >= latin) return TranslateLanguage.UKRAINIAN
         val hungarianMarks = text.count { it in "áéíóöőúüű" }
         val hungarianWords = setOf("és", "hogy", "nem", "igen", "van", "vagyok", "kérem", "köszönöm",
-            "szia", "jó", "napot", "ezt", "azt", "mert", "meg", "hol", "mit", "miért")
+            "szia", "jó", "napot", "ezt", "azt", "mert", "meg", "hol", "mit", "miért",
+            "kérek", "tudom", "vagy", "lesz", "volt", "haza", "munka", "rendben")
         val hasHungarianWord = text.split(Regex("[^\\p{L}]+")).any { it in hungarianWords }
-        // Автоматичний режим працює лише з українською та угорською:
-        // якщо текст латиницею, це угорська навіть без діакритики.
-        if (latin >= 2) return TranslateLanguage.HUNGARIAN
+        // Не вважаємо будь-який латинський текст угорським: це давало хибні переклади.
+        if (hungarianMarks > 0 || hasHungarianWord) return TranslateLanguage.HUNGARIAN
         return null
     }
 
@@ -607,6 +613,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         recognitionActive = false
         autoGeneration++
         autoHandler.removeCallbacksAndMessages(null)
+        if (::whisperEngine.isInitialized) whisperEngine.stop()
+        if (::recognizer.isInitialized) recognizer.cancel()
         if (::autoButton.isInitialized) autoButton.text = "▶ Почати автоматичний діалог"
         setButtons(true)
         status.text = "Автоматичний діалог зупинено."
@@ -624,8 +632,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!autoDialog) return
         recognitionActive = false
         autoPhase = AutoPhase.LISTEN_UK
-        status.text = "Озвучення завершено. Знову слухаю українську й угорську…"
-        beginAutoListen(450)
+        status.text = "Озвучення завершено. Whisper знову слухає…"
+        if (::whisperEngine.isInitialized) whisperEngine.resume()
     }
 
     private fun beginAutoListen(delayMs: Long = 0) {
@@ -733,19 +741,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     if (requestId != translationRequestId) return@addOnFailureListener
                     status.text = "Не вдалося перекласти фразу. Повторюю прослуховування…"
                     setButtons(true)
-                    if (autoDialog) {
-                        autoPhase = if (source == TranslateLanguage.UKRAINIAN) AutoPhase.LISTEN_UK else AutoPhase.LISTEN_FOREIGN
-                        scheduleAutoListen(source, target, if (source == TranslateLanguage.UKRAINIAN) "uk-UA" else localeFor(source), 900)
-                    }
+                    if (autoDialog) continueAutoWithNextSpeaker()
                 }
             }.addOnFailureListener {
                 if (requestId != translationRequestId) return@addOnFailureListener
                 status.text = "Не вдалося завантажити мовну модель. Перевір інтернет."
                 setButtons(true)
-                if (autoDialog) {
-                    autoPhase = if (source == TranslateLanguage.UKRAINIAN) AutoPhase.LISTEN_UK else AutoPhase.LISTEN_FOREIGN
-                    scheduleAutoListen(source, target, if (source == TranslateLanguage.UKRAINIAN) "uk-UA" else localeFor(source), 1500)
-                }
+                if (autoDialog) continueAutoWithNextSpeaker()
             }
     }
 
