@@ -84,6 +84,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     }
                     if (source == null) {
                         status.text = "Whisper почув: $spoken. Мову не визначено — повтори фразу."
+                        autoHandler.postDelayed({ if (autoDialog) whisperEngine.resume() }, 900)
                     } else {
                         val target = if (source == TranslateLanguage.UKRAINIAN)
                             TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
