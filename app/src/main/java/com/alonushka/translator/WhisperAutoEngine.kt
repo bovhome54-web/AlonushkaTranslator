@@ -38,14 +38,14 @@ class WhisperAutoEngine(private val filesDir:File,private val onStatus:(String)-
   thread(name="WhisperRecognition"){try{
    onStatus("Завантажую Whisper у пам’ять…");context=WhisperNative.init(modelFile.absolutePath);if(context==0L)error("Whisper не зміг відкрити модель")
    val min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);if(min<=0)error("Не вдалося створити буфер мікрофона")
-   recorder=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(min,RATE*2))
+   recorder=AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(min,RATE*2))
    val mic=recorder!!;if(mic.state!=AudioRecord.STATE_INITIALIZED)error("Мікрофон не ініціалізовано");mic.startRecording();onStatus("Whisper слухає українську та угорську.")
-   val chunk=ShortArray(3200);val phrase=ArrayList<Float>(RATE*12);var started=false;var silence=0;var chunks=0
+   val chunk=ShortArray(3200);val phrase=ArrayList<Float>(RATE*12);var started=false;var silence=0;var chunks=0;var peak=0
    while(running.get()){val read=mic.read(chunk,0,chunk.size);if(read<=0)continue;var energy=0.0;for(i in 0 until read)energy+=chunk[i].toDouble()*chunk[i].toDouble()
-    val voiced=sqrt(energy/read)>220.0;if(voiced){started=true;silence=0}else if(started)silence++
+    val rms=sqrt(energy/read);for(i in 0 until read)if(kotlin.math.abs(chunk[i].toInt())>peak)peak=kotlin.math.abs(chunk[i].toInt());val voiced=rms>120.0;if(voiced){started=true;silence=0}else if(started)silence++
     for(i in 0 until read)phrase.add(chunk[i]/32768.0f);chunks++
-    if(started&&(silence>=8||chunks>=100)){val audio=phrase.toFloatArray();if(audio.size>=RATE*7/10){onStatus("Розпізнаю фразу Whisper…");val spoken=WhisperNative.transcribe(context,audio).trim();val lang=WhisperNative.detectedLanguage(context);if(spoken.isNotBlank())onPhrase(spoken,lang)else onStatus("Whisper не розібрав фразу. Говори трохи голосніше або ближче до мікрофона.")}
-     phrase.clear();started=false;silence=0;chunks=0;if(running.get())onStatus("Whisper знову слухає українську та угорську…")
+    if(started&&(silence>=8||chunks>=100)){val audio=phrase.toFloatArray();if(audio.size>=RATE*7/10){onStatus("Розпізнаю аудіо (${audio.size/ RATE} с, пік $peak)…");val spoken=WhisperNative.transcribe(context,audio).trim();val lang=WhisperNative.detectedLanguage(context);if(spoken.isNotBlank())onPhrase(spoken,lang)else onStatus("Whisper повернув порожній текст. Рівень сигналу: пік $peak/32768. Спробуй говорити ближче до мікрофона.")}
+     phrase.clear();started=false;silence=0;chunks=0;peak=0;if(running.get())onStatus("Whisper знову слухає українську та угорську…")
     }else if(!started&&chunks>=60){phrase.clear();chunks=0}
    }
   }catch(e:Exception){onStatus("Помилка Whisper: "+(e.message?:"невідома помилка"));running.set(false)}
