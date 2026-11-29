@@ -200,9 +200,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                     else -> null
                                 }
                                 val confidence = best?.confidence ?: 0f
+                                // Порядок пріоритетів: мова з аудіо, ознаки мови в тексті,
+                                // потім ML Kit як резервний варіант.
                                 val actualSource = systemSource
-                                    ?: if (confidence >= 0.25f) mlKitSource else null
                                     ?: textSource
+                                    ?: (if (confidence >= 0.55f) mlKitSource else null)
                                 val chosenText = if (actualSource == null) null else
                                     alternatives.firstOrNull { guessAutoLanguage(it) == actualSource } ?: spoken
                                 if (actualSource == null || chosenText == null) {
