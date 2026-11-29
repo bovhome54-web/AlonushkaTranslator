@@ -16,7 +16,10 @@ static std::string run_decode(whisper_context* c, const float* audio, int n, con
     whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.n_threads = 6;
     p.language = lang;
-    p.detect_language = detect;
+    // `detect_language=true` makes whisper_full return immediately after language ID,
+    // without running transcription. `language="auto"` already detects language
+    // and continues decoding when this flag is false.
+    p.detect_language = false;
     p.translate = false;
     p.no_context = true;
     p.single_segment = false;
