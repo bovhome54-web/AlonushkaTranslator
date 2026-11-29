@@ -17,7 +17,7 @@ internal object WhisperNative {
  external fun release(handle:Long)
 }
 class WhisperAutoEngine(private val filesDir:File,private val onStatus:(String)->Unit,private val onPhrase:(String,String)->Unit) {
- companion object { private const val MODEL_URL="https://huggingface.co/ggml-org/whisper.cpp/resolve/main/ggml-base.bin?download=true";private const val MODEL_NAME="ggml-base.bin";private const val RATE=16000 }
+ companion object { private const val MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin?download=true";private const val MODEL_NAME="ggml-base.bin";private const val RATE=16000 }
  private val running=AtomicBoolean(false);@Volatile private var context=0L;private var recorder:AudioRecord?=null
  private val modelFile get()=File(filesDir,MODEL_NAME)
  fun isModelReady()=modelFile.exists()&&modelFile.length()>100_000_000L
