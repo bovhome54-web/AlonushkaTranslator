@@ -1,0 +1,56 @@
+package com.alonushka.translator
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import kotlin.math.sqrt
+internal object WhisperNative {
+ init { System.loadLibrary("whisper") }
+ external fun init(modelPath:String):Long
+ external fun transcribe(handle:Long,samples:FloatArray):String
+ external fun detectedLanguage(handle:Long):String
+ external fun release(handle:Long)
+}
+class WhisperAutoEngine(private val filesDir:File,private val onStatus:(String)->Unit,private val onPhrase:(String,String)->Unit) {
+ companion object { private const val MODEL_URL="https://huggingface.co/ggml-org/whisper.cpp/resolve/main/ggml-base.bin?download=true";private const val MODEL_NAME="ggml-base.bin";private const val RATE=16000 }
+ private val running=AtomicBoolean(false);@Volatile private var context=0L;private var recorder:AudioRecord?=null
+ private val modelFile get()=File(filesDir,MODEL_NAME)
+ fun isModelReady()=modelFile.exists()&&modelFile.length()>100_000_000L
+ fun downloadModel(){thread(name="WhisperModelDownload"){try{
+  if(isModelReady()){onStatus("Модель Whisper уже завантажена.");return@thread}
+  onStatus("Завантажую мультимовну модель Whisper base (~150 МБ)…")
+  val temp=File(filesDir,MODEL_NAME+".part")
+  val c=(URL(MODEL_URL).openConnection() as HttpURLConnection).apply{connectTimeout=20000;readTimeout=60000;instanceFollowRedirects=true}
+  c.connect();if(c.responseCode !in 200..299)error("HTTP "+c.responseCode)
+  val total=c.contentLengthLong
+  c.inputStream.use{input->FileOutputStream(temp).use{output->val b=ByteArray(262144);var received=0L
+   while(true){val n=input.read(b);if(n<0)break;if(n==0)continue;output.write(b,0,n);received+=n;if(total>0)onStatus("Завантаження Whisper: "+(received*100/total)+"%")}
+  }}
+  c.disconnect();if(temp.length()<100_000_000L)error("Файл моделі неповний");if(!temp.renameTo(modelFile))error("Не вдалося зберегти модель")
+  onStatus("Модель Whisper завантажена. Можна запускати автопереклад.")
+ }catch(e:Exception){onStatus("Помилка завантаження Whisper: "+(e.message?:"невідома помилка"))}}}
+ fun start(){if(running.get())return;if(!isModelReady()){onStatus("Спочатку завантаж модель Whisper (~150 МБ).");return};running.set(true)
+  thread(name="WhisperRecognition"){try{
+   onStatus("Завантажую Whisper у пам’ять…");context=WhisperNative.init(modelFile.absolutePath);if(context==0L)error("Whisper не зміг відкрити модель")
+   val min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);if(min<=0)error("Не вдалося створити буфер мікрофона")
+   recorder=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(min,RATE*2))
+   val mic=recorder!!;if(mic.state!=AudioRecord.STATE_INITIALIZED)error("Мікрофон не ініціалізовано");mic.startRecording();onStatus("Whisper слухає українську та угорську.")
+   val chunk=ShortArray(3200);val phrase=ArrayList<Float>(RATE*12);var started=false;var silence=0;var chunks=0
+   while(running.get()){val read=mic.read(chunk,0,chunk.size);if(read<=0)continue;var energy=0.0;for(i in 0 until read)energy+=chunk[i].toDouble()*chunk[i].toDouble()
+    val voiced=sqrt(energy/read)>420.0;if(voiced){started=true;silence=0}else if(started)silence++
+    for(i in 0 until read)phrase.add(chunk[i]/32768.0f);chunks++
+    if(started&&(silence>=5||chunks>=60)){val audio=phrase.toFloatArray();if(audio.size>=RATE/2){onStatus("Розпізнаю фразу Whisper…");val spoken=WhisperNative.transcribe(context,audio).trim();val lang=WhisperNative.detectedLanguage(context);if(spoken.isNotBlank()&&(lang=="uk"||lang=="hu"))onPhrase(spoken,lang)else if(spoken.isNotBlank())onStatus("Визначено мову "+lang+". Потрібна українська або угорська.")}
+     phrase.clear();started=false;silence=0;chunks=0;if(running.get())onStatus("Whisper знову слухає українську та угорську…")
+    }else if(!started&&chunks>=60){phrase.clear();chunks=0}
+   }
+  }catch(e:Exception){onStatus("Помилка Whisper: "+(e.message?:"невідома помилка"));running.set(false)}
+  finally{try{recorder?.stop()}catch(_:Exception){};recorder?.release();recorder=null;if(context!=0L)WhisperNative.release(context);context=0L;onStatus("Whisper зупинено.")}
+  }
+ }
+ fun stop(){running.set(false);try{recorder?.stop()}catch(_:Exception){}}
+}
