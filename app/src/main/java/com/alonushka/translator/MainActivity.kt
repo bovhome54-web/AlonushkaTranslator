@@ -59,6 +59,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var listenTarget = TranslateLanguage.HUNGARIAN
     private var listenLocale = "uk-UA"
     private var recognitionActive = false
+    private var lastDetectedSpeechLanguage: String? = null
     private var autoLanguageDetection = false
     private var currentSource = TranslateLanguage.UKRAINIAN
     private var currentTarget = TranslateLanguage.HUNGARIAN
@@ -172,7 +173,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 val best = detected
                                     .filter { it.languageTag == "uk" || it.languageTag == "hu" }
                                     .maxByOrNull { it.confidence }
-                                val detectedSource = when (best?.languageTag) {
+                                // Спочатку довіряємо системному callback Android 14+,
+                                // який визначає мову безпосередньо з аудіо, а не з готового тексту.
+                                val systemSource = when {
+                                    lastDetectedSpeechLanguage?.startsWith("uk", true) == true ->
+                                        TranslateLanguage.UKRAINIAN
+                                    lastDetectedSpeechLanguage?.startsWith("hu", true) == true ->
+                                        TranslateLanguage.HUNGARIAN
+                                    else -> null
+                                }
+                                val detectedSource = systemSource ?: when (best?.languageTag) {
                                     "uk" -> TranslateLanguage.UKRAINIAN
                                     "hu" -> TranslateLanguage.HUNGARIAN
                                     else -> guessAutoLanguage(spoken)
@@ -223,6 +233,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             }
                     } else {
                         translate(spoken, listenSource, listenTarget)
+                    }
+                }
+                override fun onLanguageDetection(results: Bundle) {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        val tag = results.getString(SpeechRecognizer.DETECTED_LANGUAGE)
+                        val confidence = results.getInt(
+                            SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL,
+                            SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL_UNKNOWN
+                        )
+                        if (!tag.isNullOrBlank() &&
+                            (tag.startsWith("uk", true) || tag.startsWith("hu", true)) &&
+                            confidence >= SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL_CONFIDENT) {
+                            lastDetectedSpeechLanguage = tag
+                        }
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
@@ -465,6 +489,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         listenLocale = sessionLocale
         currentSource = sessionSource; currentTarget = sessionTarget; currentLocale = sessionLocale
         setButtons(false)
+        lastDetectedSpeechLanguage = null
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             if (autoListening && Build.VERSION.SDK_INT >= 34) {
