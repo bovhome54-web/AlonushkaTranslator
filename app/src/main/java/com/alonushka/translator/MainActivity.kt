@@ -16,6 +16,12 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.widget.*
+import android.media.AudioRecord
+import android.media.AudioFormat
+import android.media.MediaRecorder
+import android.net.Uri
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.mlkit.common.model.DownloadConditions
@@ -68,6 +74,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var selectedForeign = TranslateLanguage.HUNGARIAN
     private var currentLocale = "uk-UA"
     private var translationRequestId = 0
+    private var pendingMicTestWav: ByteArray? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -140,6 +147,106 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         buildUi()
         initializeSpeechRecognizer()
         requestMic()
+    }
+
+
+    private fun runMicrophoneTest() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestMic()
+            status.text = "Дозволь доступ до мікрофона й натисни тест ще раз."
+            return
+        }
+        if (autoDialog) stopAutoDialogue()
+        if (::recognizer.isInitialized) recognizer.cancel()
+        if (::tts.isInitialized) tts.stop()
+        status.text = "Тест мікрофона: говори звичайним голосом протягом 5 секунд…"
+        Thread {
+            var recorder: AudioRecord? = null
+            try {
+                val rate = 16000
+                val minBuffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                if (minBuffer <= 0) error("Android не зміг створити аудіобуфер ($minBuffer)")
+                recorder = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, rate * 2))
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) error("AudioRecord не ініціалізовано")
+                val data = ByteArrayOutputStream(rate * 10)
+                val buffer = ShortArray(1600)
+                var peak = 0
+                var sumSquares = 0.0
+                var count = 0L
+                recorder.startRecording()
+                val until = System.currentTimeMillis() + 5000
+                while (System.currentTimeMillis() < until) {
+                    val n = recorder.read(buffer, 0, buffer.size)
+                    if (n > 0) {
+                        for (i in 0 until n) {
+                            val v = buffer[i].toInt()
+                            peak = maxOf(peak, kotlin.math.abs(v))
+                            sumSquares += v.toDouble() * v.toDouble()
+                            count++
+                            data.write(v and 0xff)
+                            data.write((v shr 8) and 0xff)
+                        }
+                    }
+                }
+                recorder.stop()
+                val pcm = data.toByteArray()
+                val wav = makeWav(pcm, rate, 1, 16)
+                val rms = if (count > 0) kotlin.math.sqrt(sumSquares / count).toInt() else 0
+                runOnUiThread {
+                    pendingMicTestWav = wav
+                    status.text = "Тест записано: 5 с, пік $peak, середній рівень $rms. Збережи WAV і надішли його мені для перевірки."
+                    AlertDialog.Builder(this)
+                        .setTitle("Тест мікрофона готовий")
+                        .setMessage("Тривалість: 5 секунд\nПік сигналу: $peak / 32767\nСередній рівень: $rms\n\nЗбережи WAV-файл і прикріпи його сюди.")
+                        .setPositiveButton("Зберегти WAV") { _, _ ->
+                            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "audio/wav"
+                                putExtra(Intent.EXTRA_TITLE, "alonushka_mic_test.wav")
+                            }
+                            startActivityForResult(intent, 44)
+                        }
+                        .setNegativeButton("Закрити", null)
+                        .show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Помилка тесту мікрофона: ${e.message ?: "невідома помилка"}" }
+            } finally {
+                try { recorder?.release() } catch (_: Exception) {}
+            }
+        }.start()
+    }
+
+    private fun makeWav(pcm: ByteArray, sampleRate: Int, channels: Int, bits: Int): ByteArray {
+        val out = ByteArrayOutputStream(44 + pcm.size)
+        val header = DataOutputStream(out)
+        fun ascii(s: String) { s.forEach { header.writeByte(it.code) } }
+        fun le16(v: Int) { header.writeByte(v and 0xff); header.writeByte((v shr 8) and 0xff) }
+        fun le32(v: Int) { le16(v and 0xffff); le16((v ushr 16) and 0xffff) }
+        ascii("RIFF"); le32(36 + pcm.size); ascii("WAVE"); ascii("fmt "); le32(16)
+        le16(1); le16(channels); le32(sampleRate); le32(sampleRate * channels * bits / 8)
+        le16(channels * bits / 8); le16(bits); ascii("data"); le32(pcm.size)
+        header.flush()
+        out.write(pcm)
+        return out.toByteArray()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 44 && resultCode == RESULT_OK) {
+            val uri: Uri? = data?.data
+            val bytes = pendingMicTestWav
+            if (uri != null && bytes != null) {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    status.text = "WAV збережено. Прикріпи alonushka_mic_test.wav у чат."
+                } catch (e: Exception) {
+                    status.text = "Не вдалося зберегти WAV: ${e.message ?: "помилка"}"
+                }
+            }
+        }
+        pendingMicTestWav = null
     }
 
     private fun initializeSpeechRecognizer() {
@@ -416,6 +523,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     tts.speak(lastTranslation, TextToSpeech.QUEUE_FLUSH, null, "repeat")
                 }
             }
+        }, matchWrap())
+        column.addView(Button(this).apply {
+            text = "🎙 Тест мікрофона (5 секунд)"
+            setOnClickListener { runMicrophoneTest() }
         }, matchWrap())
         column.addView(Button(this).apply {
             text = "Завантажити модель Whisper (~150 МБ)"
