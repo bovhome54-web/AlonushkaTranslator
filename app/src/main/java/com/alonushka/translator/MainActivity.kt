@@ -378,12 +378,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "▶ Автопереклад українська ⇄ угорська"
             setOnClickListener {
                 if (!autoDialog) {
-                    if (!whisperEngine.isModelReady()) {
-                        status.text = "Спочатку натисни кнопку «Завантажити модель Whisper»."
-                        return@setOnClickListener
-                    }
                     if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                        status.text = "Надай дозвіл на мікрофон для Whisper."
+                        status.text = "Надай доступ до мікрофона."
                         requestMic()
                         return@setOnClickListener
                     }
@@ -392,11 +388,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     autoHandler.removeCallbacksAndMessages(null)
                     if (::tts.isInitialized) tts.stop()
                     if (::recognizer.isInitialized) recognizer.cancel()
+                    recognitionActive = false
                     text = "■ Зупинити автоматичний діалог"
-                    autoLanguageDetection = false
+                    autoLanguageDetection = true
                     selectedForeign = TranslateLanguage.HUNGARIAN
-                    status.text = "Запускаю Whisper: українська ⇄ угорська…"
-                    whisperEngine.start()
+                    status.text = "Запускаю системне розпізнавання: українська ⇄ угорська…"
+                    beginAutoListen(300)
                 } else {
                     stopAutoDialogue()
                 }
@@ -606,7 +603,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun stopAutoDialogue() {
         autoDialog = false
         autoLanguageDetection = false
-        if (::whisperEngine.isInitialized) whisperEngine.stop()
         autoPhase = AutoPhase.IDLE
         recognitionActive = false
         autoGeneration++
