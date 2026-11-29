@@ -60,7 +60,7 @@ class WhisperAutoEngine(private val filesDir:File,private val onStatus:(String)-
      chunks++
      if(voiced)silence=0 else silence++
     }
-    if(started&&(silence>=7||chunks>=150)){
+    if(started&&(silence>=4||chunks>=150)){
      val trimSamples=if(silence>0)minOf(phrase.size,silence*read)else 0
      val usable=phrase.size-trimSamples
      val audio=if(usable>0)phrase.subList(0,usable).toFloatArray() else FloatArray(0)
@@ -78,7 +78,7 @@ class WhisperAutoEngine(private val filesDir:File,private val onStatus:(String)-
       val spoken=WhisperNative.transcribe(context,normalized).trim()
       val lang=WhisperNative.detectedLanguage(context)
       if(spoken.isNotBlank()){paused.set(true);onPhrase(spoken,lang)}
-      else onStatus("Whisper не розібрав запис. Спробуй коротшу фразу без довгих пауз.")
+      else onStatus("Whisper не розібрав фразу. Спробуй повторити її.")
      }else onStatus("Фраза закоротка. Скажи кілька слів.")
      phrase.clear();preRoll.clear();started=false;silence=0;chunks=0;peak=0
     }
