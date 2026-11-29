@@ -40,13 +40,39 @@ class WhisperAutoEngine(private val filesDir:File,private val onStatus:(String)-
    val min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);if(min<=0)error("Не вдалося створити буфер мікрофона")
    recorder=AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,maxOf(min,RATE*2))
    val mic=recorder!!;if(mic.state!=AudioRecord.STATE_INITIALIZED)error("Мікрофон не ініціалізовано");mic.startRecording();onStatus("Whisper слухає українську та угорську.")
-   val chunk=ShortArray(3200);val phrase=ArrayList<Float>(RATE*12);var started=false;var silence=0;var chunks=0;var peak=0
-   while(running.get()){if(paused.get()){Thread.sleep(80);continue};val read=mic.read(chunk,0,chunk.size);if(read<=0)continue;var energy=0.0;for(i in 0 until read)energy+=chunk[i].toDouble()*chunk[i].toDouble()
-    val rms=sqrt(energy/read);for(i in 0 until read)if(kotlin.math.abs(chunk[i].toInt())>peak)peak=kotlin.math.abs(chunk[i].toInt());val voiced=rms>120.0;if(voiced){started=true;silence=0}else if(started)silence++
-    for(i in 0 until read)phrase.add(chunk[i]/32768.0f);chunks++
-    if(started&&(silence>=8||chunks>=100)){val audio=phrase.toFloatArray();if(audio.size>=RATE*7/10){onStatus("Розпізнаю аудіо (${audio.size/ RATE} с, пік $peak)…");val spoken=WhisperNative.transcribe(context,audio).trim();val lang=WhisperNative.detectedLanguage(context);if(spoken.isNotBlank()){paused.set(true);onPhrase(spoken,lang)}else onStatus("Whisper не розібрав фразу. Спробуй говорити чіткіше й трохи ближче до мікрофона.")}
-     phrase.clear();started=false;silence=0;chunks=0;peak=0
-    }else if(!started&&chunks>=60){phrase.clear();chunks=0}
+   val chunk=ShortArray(3200)
+   val phrase=ArrayList<Float>(RATE*18)
+   val preRoll=ArrayDeque<Float>(RATE)
+   var started=false;var silence=0;var chunks=0;var peak=0
+   while(running.get()){
+    if(paused.get()){Thread.sleep(80);continue}
+    val read=mic.read(chunk,0,chunk.size);if(read<=0)continue
+    var energy=0.0
+    for(i in 0 until read)energy+=chunk[i].toDouble()*chunk[i].toDouble()
+    val rms=sqrt(energy/read)
+    for(i in 0 until read)if(kotlin.math.abs(chunk[i].toInt())>peak)peak=kotlin.math.abs(chunk[i].toInt())
+    val voiced=rms>260.0
+    if(!started){
+     for(i in 0 until read){preRoll.addLast(chunk[i]/32768.0f);if(preRoll.size>RATE/2)preRoll.removeFirst()}
+     if(voiced){started=true;phrase.addAll(preRoll);preRoll.clear();silence=0;chunks=phrase.size/3200}
+    }else{
+     for(i in 0 until read)phrase.add(chunk[i]/32768.0f)
+     chunks++
+     if(voiced)silence=0 else silence++
+    }
+    if(started&&(silence>=7||chunks>=150)){
+     val trimSamples=if(silence>0)minOf(phrase.size,silence*read)else 0
+     val usable=phrase.size-trimSamples
+     val audio=if(usable>0)phrase.subList(0,usable).toFloatArray() else FloatArray(0)
+     if(audio.size>=RATE*7/10){
+      onStatus("Розпізнаю аудіо (${audio.size/RATE} с, пік $peak)…")
+      val spoken=WhisperNative.transcribe(context,audio).trim()
+      val lang=WhisperNative.detectedLanguage(context)
+      if(spoken.isNotBlank()){paused.set(true);onPhrase(spoken,lang)}
+      else onStatus("Whisper не розібрав запис. Спробуй коротшу фразу без довгих пауз.")
+     }else onStatus("Фраза закоротка. Скажи кілька слів.")
+     phrase.clear();preRoll.clear();started=false;silence=0;chunks=0;peak=0
+    }
    }
   }catch(e:Exception){onStatus("Помилка Whisper: "+(e.message?:"невідома помилка"));running.set(false)}
   finally{try{recorder?.stop()}catch(_:Exception){};recorder?.release();recorder=null;if(context!=0L)WhisperNative.release(context);context=0L;onStatus("Whisper зупинено.")}
