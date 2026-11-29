@@ -166,30 +166,42 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         status.text = "Визначаю мову фрази…"
                         val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.map { it.trim() }?.filter { it.isNotBlank() }?.distinct().orEmpty()
-                        languageIdentifier.identifyLanguage(spoken)
-                            .addOnSuccessListener { languageCode ->
+                        languageIdentifier.identifyPossibleLanguages(spoken)
+                            .addOnSuccessListener { detected ->
                                 if (!autoDialog) return@addOnSuccessListener
-                                val actualSource = when (languageCode) {
+                                val best = detected
+                                    .filter { it.languageTag == "uk" || it.languageTag == "hu" }
+                                    .maxByOrNull { it.confidence }
+                                val detectedSource = when (best?.languageTag) {
                                     "uk" -> TranslateLanguage.UKRAINIAN
                                     "hu" -> TranslateLanguage.HUNGARIAN
                                     else -> guessAutoLanguage(spoken)
                                 }
+                                val confidence = best?.confidence ?: 0f
+                                val actualSource = if (confidence >= 0.25f || detectedSource != null)
+                                    detectedSource else null
                                 val chosenText = if (actualSource == null) null else
                                     alternatives.firstOrNull { guessAutoLanguage(it) == actualSource } ?: spoken
                                 if (actualSource == null || chosenText == null) {
-                                    status.text = "Мову цієї короткої фрази не вдалося визначити. Повтори трохи довше."
+                                    status.text = "Не впевнена у визначенні мови. Повтори фразу трохи довше."
                                     setButtons(true)
                                     scheduleAutoListen(TranslateLanguage.UKRAINIAN, TranslateLanguage.HUNGARIAN, "uk-UA", 700)
                                     return@addOnSuccessListener
                                 }
                                 val actualTarget = if (actualSource == TranslateLanguage.UKRAINIAN)
                                     TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
-                                autoPhase = AutoPhase.LISTEN_UK
-                                status.text = if (actualSource == TranslateLanguage.UKRAINIAN)
-                                    "Визначено українську. Перекладаю угорською…" else
-                                    "Визначено угорську. Перекладаю українською…"
-                                if (chosenText != spoken) status.text = "Уточнила розпізнану фразу за альтернативним варіантом…"
-                                translate(chosenText, actualSource, actualTarget)
+                                // Коротка стабілізація перед зміною напрямку перекладу.
+                                val generation = autoGeneration
+                                status.text = "Перевіряю визначення мови…"
+                                autoHandler.postDelayed({
+                                    if (!autoDialog || generation != autoGeneration) return@postDelayed
+                                    autoPhase = AutoPhase.LISTEN_UK
+                                    status.text = if (actualSource == TranslateLanguage.UKRAINIAN)
+                                        "Визначено українську. Перекладаю угорською…" else
+                                        "Визначено угорську. Перекладаю українською…"
+                                    if (chosenText != spoken) status.text = "Уточнила фразу за альтернативним варіантом розпізнавання…"
+                                    translate(chosenText, actualSource, actualTarget)
+                                }, 150L)
                             }
                             .addOnFailureListener {
                                 if (!autoDialog) return@addOnFailureListener
@@ -197,8 +209,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                 if (fallback != null) {
                                     val target = if (fallback == TranslateLanguage.UKRAINIAN)
                                         TranslateLanguage.HUNGARIAN else TranslateLanguage.UKRAINIAN
-                                    status.text = "Мову визначено за текстом. Перекладаю…"
-                                    translate(spoken, fallback, target)
+                                    val generation = autoGeneration
+                                    status.text = "Перевіряю мову фрази…"
+                                    autoHandler.postDelayed({
+                                        if (autoDialog && generation == autoGeneration)
+                                            translate(spoken, fallback, target)
+                                    }, 150L)
                                 } else {
                                     status.text = "Не вдалося визначити мову. Повтори фразу трохи довше."
                                     setButtons(true)
@@ -468,9 +484,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1700L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
             // Не примушуємо офлайн: на Xiaomi офлайн-пакет може бути відсутній.
             // Системна служба сама вибере доступний спосіб розпізнавання.
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
