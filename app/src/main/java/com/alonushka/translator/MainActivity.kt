@@ -132,7 +132,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     recognitionActive = true
                     status.text = if (autoDialog && autoLanguageDetection)
                         "МІКРОФОН ГОТОВИЙ — МОЖНА ГОВОРИТИ УКРАЇНСЬКОЮ АБО УГОРСЬКОЮ"
-                    else if (autoDialog) listeningStatus(listenSource) else "МІКРОФОН ГОТОВИЙ — ПОЧИНАЙ ГОВОРИТИ"
+                    else if (autoDialog) listeningStatus(listenSource) else {
+                        status.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        "МІКРОФОН ГОТОВИЙ — ТЕПЕР ПОЧИНАЙ ГОВОРИТИ"
+                    }
                 }
                 override fun onBeginningOfSpeech() { status.text = "Чую голос, розпізнаю…" }
                 override fun onRmsChanged(rmsdB: Float) {}
@@ -188,10 +191,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                                         TranslateLanguage.HUNGARIAN
                                     else -> null
                                 }
-                                val detectedSource = systemSource ?: when (best?.languageTag) {
+                                // У цій парі мов алфавіт розпізнаного тексту — найнадійніша
+                                // ознака: кирилиця означає українську, латиниця — угорську.
+                                // Не дозволяємо помилковому системному callback перекрити текст.
+                                val textSource = guessAutoLanguage(spoken)
+                                val detectedSource = textSource ?: systemSource ?: when (best?.languageTag) {
                                     "uk" -> TranslateLanguage.UKRAINIAN
                                     "hu" -> TranslateLanguage.HUNGARIAN
-                                    else -> guessAutoLanguage(spoken)
+                                    else -> null
                                 }
                                 val confidence = best?.confidence ?: 0f
                                 val actualSource = if (confidence >= 0.25f || detectedSource != null)
@@ -527,7 +534,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
             }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             // Даємо розпізнавачу більше часу на повну фразу, не завершуючи її на короткій паузі.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
@@ -557,7 +564,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val hungarianWords = setOf("és", "hogy", "nem", "igen", "van", "vagyok", "kérem", "köszönöm",
             "szia", "jó", "napot", "ezt", "azt", "mert", "meg", "hol", "mit", "miért")
         val hasHungarianWord = text.split(Regex("[^\\p{L}]+")).any { it in hungarianWords }
-        if (latin >= 2 && (hungarianMarks > 0 || hasHungarianWord)) return TranslateLanguage.HUNGARIAN
+        // Автоматичний режим працює лише з українською та угорською:
+        // якщо текст латиницею, це угорська навіть без діакритики.
+        if (latin >= 2) return TranslateLanguage.HUNGARIAN
         return null
     }
 
