@@ -60,6 +60,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var listenLocale = "uk-UA"
     private var recognitionActive = false
     private var lastDetectedSpeechLanguage: String? = null
+    private var bestPartialTranscript: String = ""
     private var autoLanguageDetection = false
     private var currentSource = TranslateLanguage.UKRAINIAN
     private var currentTarget = TranslateLanguage.HUNGARIAN
@@ -130,8 +131,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     recognitionActive = true
                     status.text = if (autoDialog && autoLanguageDetection)
-                        "МІКРОФОН АКТИВНИЙ — СЛУХАЮ УКРАЇНСЬКУ ТА УГОРСЬКУ"
-                    else if (autoDialog) listeningStatus(listenSource) else "Мікрофон активний — говори"
+                        "МІКРОФОН ГОТОВИЙ — МОЖНА ГОВОРИТИ УКРАЇНСЬКОЮ АБО УГОРСЬКОЮ"
+                    else if (autoDialog) listeningStatus(listenSource) else "МІКРОФОН ГОТОВИЙ — ПОЧИНАЙ ГОВОРИТИ"
                 }
                 override fun onBeginningOfSpeech() { status.text = "Чую голос, розпізнаю…" }
                 override fun onRmsChanged(rmsdB: Float) {}
@@ -154,8 +155,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
                 override fun onResults(results: Bundle?) {
                     recognitionActive = false
-                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val finalSpoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull().orEmpty().trim()
+                    // Іноді системна служба повертає фінальний текст коротшим за частковий.
+                    // Зберігаємо найдовший повний варіант, щоб не губити початок фрази.
+                    val spoken = if (bestPartialTranscript.split(Regex("\\s+")).size >
+                        finalSpoken.split(Regex("\\s+")).size) bestPartialTranscript else finalSpoken
+                    bestPartialTranscript = ""
                     if (spoken.isBlank()) {
                         status.text = "Не розчула слова. Слухаю ще раз…"
                         setButtons(true)
@@ -249,7 +255,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                     }
                 }
-                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val candidate = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull().orEmpty().trim()
+                    if (candidate.split(Regex("\\s+")).size >
+                        bestPartialTranscript.split(Regex("\\s+")).size) {
+                        bestPartialTranscript = candidate
+                    }
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
         } catch (e: Exception) {
@@ -490,12 +504,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         currentSource = sessionSource; currentTarget = sessionTarget; currentLocale = sessionLocale
         setButtons(false)
         lastDetectedSpeechLanguage = null
+        bestPartialTranscript = ""
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             if (autoListening && Build.VERSION.SDK_INT >= 34) {
                 // Не задаємо одну початкову мову: служба має слухати обидві.
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                if (Build.VERSION.SDK_INT >= 35) {
+                    // Не обмежуємо визначення лише першими секундами фрази.
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_INITIAL_ACTIVE_DURATION_TIME_MILLIS, 10000)
+                }
                 putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
                     arrayListOf("uk-UA", "hu-HU"))
                 putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
@@ -509,9 +528,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+            // Даємо розпізнавачу більше часу на повну фразу, не завершуючи її на короткій паузі.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
             // Не примушуємо офлайн: на Xiaomi офлайн-пакет може бути відсутній.
             // Системна служба сама вибере доступний спосіб розпізнавання.
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
